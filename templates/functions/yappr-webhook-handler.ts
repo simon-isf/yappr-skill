@@ -27,7 +27,7 @@
 //   Attempt 4: +24 hours (±2 hour jitter)
 //   Attempt 5: +48 hours (±2 hour jitter)
 
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -60,11 +60,11 @@ async function fetchYapprCall(callId: string): Promise<Record<string, unknown> |
 
 // ── DISPOSITION HANDLERS ─────────────────────────────────────────────────────
 // Customize these based on your use case.
-// callData = full call object from GET /api-v1/calls/:id (has lead, disposition, transcript, summary)
+// callData = full call object from GET /calls/:id (has lead, disposition, transcript, summary)
 // webhookData = raw follow-up body: { event?, call: { call_id, status, call_direction,
 //   caller_number, callee_number, disposition?: {id, label}, analysis?: {summary, extracted_data} } }
 
-async function handleAppointmentSet(callData: Record<string, unknown>, supabase: ReturnType<typeof createClient>) {
+async function handleAppointmentSet(callData: Record<string, unknown>, supabase: SupabaseClient) {
   // Example: send WhatsApp confirmation + update contacts table
   const toNumber = callData.to as string;
   const lead = callData.lead as Record<string, unknown> | null;
@@ -95,7 +95,7 @@ async function handleAppointmentSet(callData: Record<string, unknown>, supabase:
   // await sendWhatsApp(toNumber, `Hi ${callerName}, your appointment is confirmed!`);
 }
 
-async function handleNoAnswer(webhookData: Record<string, unknown>, supabase: ReturnType<typeof createClient>) {
+async function handleNoAnswer(webhookData: Record<string, unknown>, supabase: SupabaseClient) {
   const call = (webhookData.call ?? {}) as Record<string, unknown>;
   const toNumber = call.callee_number as string;
   const callId = call.call_id as string;
@@ -140,7 +140,7 @@ async function handleNoAnswer(webhookData: Record<string, unknown>, supabase: Re
   }
 }
 
-async function handleNotInterested(callData: Record<string, unknown>, supabase: ReturnType<typeof createClient>) {
+async function handleNotInterested(callData: Record<string, unknown>, supabase: SupabaseClient) {
   const toNumber = callData.to as string;
 
   // Add to do-not-call list
@@ -153,7 +153,7 @@ async function handleNotInterested(callData: Record<string, unknown>, supabase: 
     .eq("yappr_call_id", callData.id as string);
 }
 
-async function handleCallCompleted(callData: Record<string, unknown>, supabase: ReturnType<typeof createClient>) {
+async function handleCallCompleted(callData: Record<string, unknown>, supabase: SupabaseClient) {
   const disposition = (callData.disposition as Record<string, unknown> | null)?.label as string | null;
   const callQueueId = (callData.metadata as Record<string, unknown> | null)?.call_queue_id as string | null;
 

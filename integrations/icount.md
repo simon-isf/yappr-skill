@@ -1,287 +1,120 @@
-# iCount (iקאונט)
+# iCount
 
-> **Use in Yappr context**: After a successful call where a customer agrees to a service, automatically create a quote or invoice in iCount and send it to their email — without any manual data entry.
+> **Use in Yappr context**: During a call, find the caller by phone. After the call (a follow-up on `analysis.ready`), add a lead, create an offer or invoice-receipt, text its link and fetch a PayNow page. Checked against the [iCount API v3 reference](https://apiv3.icount.co.il/new_api_docs/) on 29 November 2026.
 
 ## Authentication
 
-iCount uses **session-based auth**. Every API call flow starts with a login request that returns a `sid` (session ID), which is then passed with all subsequent requests.
+Three methods ([guide](https://apiv3.icount.co.il/new_api_docs/welcome.md)):
 
-1. Get your company ID (`cid`), username, and password from iCount settings
-2. POST to `/login` with credentials → receive `sid`
-3. Include `sid` in all subsequent requests (in the POST body, not as a header)
+1. **API token (recommended)**: create it on the API tokens page in iCount's automation settings and send `Authorization: Bearer {token}`. No expiry until revoked; same permissions as the user it belongs to, so use a limited user.
+2. Session: `auth/login` with `cid`, `user`, `pass` returns `sid`; it expires after **20 minutes** without requests.
+3. `cid`, `user`, `pass` in every body (scripts only).
 
-Sessions expire after ~30 minutes of inactivity. Re-authenticate on `401` or `sid_invalid` errors.
-
-Store credentials as environment variables: `ICOUNT_CID`, `ICOUNT_USER`, `ICOUNT_PASS`.
+Store `ICOUNT_API_TOKEN` as a secret on your own endpoint, never in the agent.
 
 ## Base URL
 
-```
-https://api.icount.co.il/api/v3.php
-```
+`https://api.icount.co.il/api/v3.php/{module}/{method}` — always `POST` with a JSON body.
 
-All requests are **POST** with `Content-Type: application/x-www-form-urlencoded` or `application/json`. The API accepts both formats. JSON is recommended.
+Every response has `status`. On `false`, read `reason` and `error_description`:
 
-## Key Endpoints
-
-### Login (Get Session)
-**POST /api/v3.php?path=login**
-
-**Headers:**
-```
-Content-Type: application/json
+```json
+{ "status": false, "reason": "auth_required", "error_description": "Auth required" }
 ```
 
-**Request:**
+## Key Methods
+
+### Find a client or lead by phone
+`client/get_list`
+
+```json
+{ "mobile": "0500000000", "include_leads": true, "detail_level": 2, "list_type": "array" }
+```
+
+Returns `clients_count` and `clients`. Filters also include `phone`, `email`, `client_name`, `vat_id`.
+
+### Add a lead
+`crm_lead/add` — **`client_name` and `email` are required.**
+
+```json
+{ "client_name": "דנה כהן", "email": "dana@example.com", "mobile": "0500000000", "notes": "מעוניינת בשירות חודשי" }
+```
+
+The response field for the new ID is spelled `clent_id` in the API.
+
+### Create or update a client
+`client/create_or_update` (lookup order: `client_id`, `custom_client_id`, `vat_id`, `email`, `client_name`).
+
+### Create a document
+`doc/create`
+
 ```json
 {
-  "cid": "your_company_id",
-  "user": "your_username",
-  "pass": "your_password"
-}
-```
-
-**Response:**
-```json
-{
-  "status": true,
-  "sid": "abc123xyz456",
-  "user_id": "42",
-  "lang": "he"
-}
-```
-
-Store `sid` for all subsequent requests in this session. On `status: false`, check `error_code` and `error_message`.
-
----
-
-### Find Client by Phone
-**POST /api/v3.php?path=client/search**
-
-**Request:**
-```json
-{
-  "sid": "abc123xyz456",
-  "phone": "0501234567"
-}
-```
-
-**Response:**
-```json
-{
-  "status": true,
-  "clients": [
-    {
-      "client_id": "1001",
-      "client_name": "דוד כהן",
-      "email": "david@example.com",
-      "phone": "0501234567",
-      "vat_id": "123456789"
-    }
-  ]
-}
-```
-
-Use `clients[0].client_id` for document creation. Returns empty array if not found.
-
----
-
-### Create or Update Client
-**POST /api/v3.php?path=client/save**
-
-**Request:**
-```json
-{
-  "sid": "abc123xyz456",
-  "client_name": "דוד כהן",
-  "email": "david@example.com",
-  "phone": "0501234567",
-  "address": "רחוב הרצל 10, תל אביב"
-}
-```
-
-To update an existing client, include `client_id` in the body.
-
-**Response:**
-```json
-{
-  "status": true,
-  "client_id": "1001"
-}
-```
-
----
-
-### Create Document (Invoice / Quote / Receipt)
-**POST /api/v3.php?path=doc/save**
-
-**Request:**
-```json
-{
-  "sid": "abc123xyz456",
-  "doctype": "invoice",
-  "client_id": "1001",
-  "client_name": "דוד כהן",
-  "client_email": "david@example.com",
-  "description": "שירות ייעוץ — שיחה מיום 11.4.2026",
-  "items": [
-    {
-      "description": "שעת ייעוץ",
-      "quantity": 1,
-      "unitprice": 500,
-      "vat_type": 1
-    }
-  ],
+  "doctype": "offer",
+  "client_name": "דנה כהן",
+  "email": "dana@example.com",
+  "items": [ { "description": "שירות חודשי", "unitprice": 500, "quantity": 1 } ],
+  "sanity_string": "a1b2c3d4e5f647890abc",
+  "doc_lang": "he",
   "send_email": true
 }
 ```
 
-**`doctype` values:**
-- `invoice` — חשבונית מס
-- `invrec` — חשבונית מס קבלה (invoice + receipt combined)
-- `receipt` — קבלה
-- `offer` — הצעת מחיר (quote)
-- `order` — הזמנה
-- `delivery` — תעודת משלוח
+Returns `doctype`, `docnum`, `client_id`, `doc_url`, `doc_copy_url`.
 
-**`vat_type` values:** `1` = include VAT (המחיר כולל מע"מ), `0` = VAT added on top, `2` = VAT exempt
+- `doctype`: `invoice`, `receipt`, `invrec`, `refund`, `deal`, `offer`, `order`, `trec`, `delcert`. The list varies by company type: call `doc/types`.
+- `items[].unitprice` is **before VAT**; use `unitprice_incvat` for a VAT-inclusive price.
+- `receipt`, `invrec` and donation receipts need at least one payment (`cash`, `banktransfer`, `cc`, `cheques`, …), each with a `sum`.
+- `sanity_string` (max **30** characters): a second document with the same value is refused. A call ID is longer, so shorten it.
+- If the client does not exist it is created, and then `client_name` is required.
 
-**Response:**
-```json
-{
-  "status": true,
-  "doc_id": "55001",
-  "doc_url": "https://app.icount.co.il/documents/55001/view",
-  "pdf_url": "https://app.icount.co.il/documents/55001/pdf"
-}
-```
+### Text or email a document
+`doc/sms` — `doctype`, `docnum`, and `sms_to` (local `05…` or international) or `sms_to_client`. The reference marks it `requires: sms`, so check SMS is enabled on the account.
+`doc/email` — `doctype`, `docnum`, `email_to` or `email_to_client`.
 
-`doc_url` is a shareable link. `pdf_url` downloads the PDF. If `send_email: true`, iCount emails the document to `client_email` automatically.
+### PayNow link for an open document
+`doc/get_paynow_link` — `doctype`, `docnum`, optional `shortlink`, `max_clicks` (default 30), `expire_days` (default 30; both apply to the short link). Only invoice and deal documents support PayNow (`enable_paynow` on `doc/create`); paid, closed and cancelled documents are refused.
 
----
+### Pay-page sale link
+`paypage/generate_sale` — `paypage_id` plus `sum` and `description` (or `items`). Returns `sale_url`, which **expires after 2 hours**.
 
-### Get Document
-**POST /api/v3.php?path=doc/get**
+## Using it from a Yappr agent
 
-**Request:**
-```json
-{
-  "sid": "abc123xyz456",
-  "doc_id": "55001"
-}
-```
+1. Run an endpoint (your server, Make, n8n or Zapier) that holds the token.
+2. During the call: add it as a webhook tool. The request carries your inputs plus the call under `call` (`call.caller_number`). A mid-call request is sent once; dedupe on `call.call_id`.
+3. After the call: add an `analysis.ready` follow-up and read `call.analysis.extracted_data` and `call.disposition.label`.
 
-**Response:**
-```json
-{
-  "status": true,
-  "doc": {
-    "doc_id": "55001",
-    "doctype": "invoice",
-    "client_name": "דוד כהן",
-    "total": 585,
-    "vat": 85,
-    "doc_status": "open",
-    "created_at": "2026-04-11"
-  }
-}
-```
-
----
-
-### List Clients
-**POST /api/v3.php?path=client/list**
-
-**Request:**
-```json
-{
-  "sid": "abc123xyz456",
-  "page": 1,
-  "results_per_page": 50
-}
-```
-
----
-
-## Common Patterns
-
-### Create invoice after a successful call
 ```typescript
-// Deno edge function — called from Yappr post-call webhook
+import { ICountClient, ICountError } from "../_shared/integrations/icount.ts";
 
-const BASE = "https://api.icount.co.il/api/v3.php";
+const icount = new ICountClient(Deno.env.get("ICOUNT_API_TOKEN")!);
 
-async function icountPost(path: string, body: Record<string, unknown>) {
-  const res = await fetch(`${BASE}?path=${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json();
-  if (!data.status) throw new Error(`iCount error [${path}]: ${data.error_message}`);
-  return data;
-}
+Deno.serve(async (req) => {
+  const { call } = await req.json();
+  const data = call?.analysis?.extracted_data ?? {};
+  if (!data.email) return new Response("no email, cannot create");
 
-export async function createInvoiceAfterCall(
-  callerPhone: string,
-  callerName: string,
-  callerEmail: string,
-  amountILS: number,
-  serviceDescription: string
-) {
-  // 1. Login
-  const { sid } = await icountPost("login", {
-    cid: Deno.env.get("ICOUNT_CID"),
-    user: Deno.env.get("ICOUNT_USER"),
-    pass: Deno.env.get("ICOUNT_PASS"),
-  });
-
-  // 2. Find or create client
-  const search = await icountPost("client/search", { sid, phone: callerPhone });
-  let clientId: string;
-
-  if (search.clients?.length > 0) {
-    clientId = search.clients[0].client_id;
-  } else {
-    const created = await icountPost("client/save", {
-      sid,
-      client_name: callerName,
-      email: callerEmail,
-      phone: callerPhone,
-    });
-    clientId = created.client_id;
-  }
-
-  // 3. Create invoice
-  const doc = await icountPost("doc/save", {
-    sid,
-    doctype: "invrec", // invoice + receipt
-    client_id: clientId,
-    client_name: callerName,
-    client_email: callerEmail,
-    description: serviceDescription,
-    items: [
-      {
-        description: serviceDescription,
-        quantity: 1,
-        unitprice: amountILS,
-        vat_type: 1,
-      },
-    ],
+  const doc = await icount.createDoc({
+    doctype: "offer",
+    client_name: data.name,
+    email: data.email,
+    items: [{ description: data.item, unitprice: Number(data.price), quantity: 1 }],
+    // Same call, same document: the ID without dashes, cut to 30 characters
+    sanity_string: String(call.call_id).replaceAll("-", "").slice(0, 30),
     send_email: true,
+  }).catch((e) => {
+    // A repeated delivery: this call already has its document.
+    if (e instanceof ICountError && e.reason === "doc_exists_based_on_sanity_string") return null;
+    throw e;
   });
-
-  return { docId: doc.doc_id, docUrl: doc.doc_url, pdfUrl: doc.pdf_url };
-}
+  if (!doc) return new Response("already issued");
+  return Response.json({ docnum: doc.docnum, url: doc.doc_url });
+});
 ```
 
-## Gotchas & Rate Limits
+## Gotchas
 
-- **Session expiry**: Sessions expire after ~30 minutes. In edge functions (stateless), log in at the start of every invocation. Don't cache `sid` across cold starts.
-- **No rate limit documentation**: iCount does not publish rate limits. Practical safe rate is ~10 requests/second per account.
-- **`unitprice` is pre-VAT**: When `vat_type: 0`, the price excludes VAT and iCount adds 17% on top. When `vat_type: 1`, the price includes VAT (what you show to customers). Double-check which your use case requires.
-- **`send_email` requires `client_email`**: If email is not set on the client or not passed in the doc, iCount silently skips sending.
-- **Doctype `invrec`**: This is the most common Israeli document — it is both a tax invoice and a receipt, confirming payment was received. Use this when the customer paid on the spot.
-- **Hebrew encoding**: The API fully supports UTF-8 Hebrew in all string fields. No special encoding needed.
-- **Pagination**: Client list and document list endpoints paginate at 50 records by default. Use `page` and `results_per_page` parameters.
-- **API key alternative**: Some iCount plan tiers support API key auth instead of `cid`+`user`+`pass`. Check your account settings. If available, prefer the API key as it doesn't expire with session timeouts.
+- No email, no lead: have the agent ask for it and spell it back.
+- A repeated `sanity_string` returns an error (`doc_exists_based_on_sanity_string`); treat it as already done.
+- PayNow does not exist for offers.
+- Create pay-page sale links only when the customer is ready to pay.

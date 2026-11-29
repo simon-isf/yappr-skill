@@ -1,12 +1,12 @@
 # Supabase
 
-> **Use in Yappr context**: Read and write data directly to the Yappr Supabase database from workflow edge functions — query call records, update lead status, store call metadata, and call RPCs.
+> **Use in Yappr context**: Keep your own call queue and call outcomes in **your own** Supabase project: an edge function places calls with the Yappr API, and another receives the agent's After follow-ups and stores them. Yappr's database is not accessible to customers — read agents, calls, leads and dispositions through the Yappr API (`../yappr-api.md`).
 
 ## Authentication
 
 **From edge functions (inside Supabase):**
 ```typescript
-import { createClient } from "npm:@supabase/supabase-js";
+import { createClient } from "npm:@supabase/supabase-js@2";
 
 // Use service role for admin operations (no RLS)
 const supabase = createClient(
@@ -15,7 +15,7 @@ const supabase = createClient(
 );
 
 // Use anon key with user JWT for user-scoped operations
-const supabase = createClient(
+const userClient = createClient(
   Deno.env.get("SUPABASE_URL")!,
   Deno.env.get("SUPABASE_ANON_KEY")!,
   { global: { headers: { Authorization: req.headers.get("Authorization")! } } }
@@ -25,11 +25,9 @@ const supabase = createClient(
 **From external systems (HTTP):**
 ```
 Authorization: Bearer {service_role_key}
-apikey: {anon_key}
+apikey: {service_role_key}
 Content-Type: application/json
 ```
-
-Yappr's Supabase URL: `https://<YOUR_SUPABASE_PROJECT>.supabase.co`
 
 ## Base URL
 
@@ -43,27 +41,24 @@ RPC: `/rest/v1/rpc/{function_name}`
 
 ## Key Patterns
 
-### Query Table
-**GET /rest/v1/calls?select=*&company_id=eq.{id}&order=created_at.desc&limit=20**
+The examples use the tables from `../templates/migrations/001_call_queue.sql` (`call_queue`, `call_outcomes`, `do_not_call`).
 
-**Headers:**
-```
-Authorization: Bearer {service_role_key}
-apikey: {anon_key}
-Content-Type: application/json
-```
+### Query Table
+**GET /rest/v1/call_outcomes?select=*&order=attempted_at.desc&limit=20**
 
 **Response:**
 ```json
 [
   {
-    "id": "call_abc123",
-    "from_number": "+972501234567",
-    "to_number": "+972521234567",
-    "duration_seconds": 180,
+    "id": "uuid",
+    "call_queue_id": "uuid",
+    "yappr_call_id": "uuid",
+    "phone_number": "+972501234567",
+    "agent_id": "uuid",
     "disposition": "Appointment Set",
     "summary": "Customer interested in Business plan...",
-    "created_at": "2026-04-11T10:00:00Z"
+    "duration_seconds": 180,
+    "attempted_at": "2026-04-11T10:00:00Z"
   }
 ]
 ```
@@ -80,17 +75,18 @@ Common filter operators:
 ---
 
 ### Insert Row
-**POST /rest/v1/{table}**
+**POST /rest/v1/call_queue**
 
 ```json
 {
-  "from_number": "+972501234567",
-  "company_id": "uuid",
-  "metadata": { "source": "facebook-lead" }
+  "phone_number": "+972501234567",
+  "lead_name": "Dana Cohen",
+  "agent_id": "your-agent-uuid",
+  "from_number": "+972521234567"
 }
 ```
 
-**Headers for upsert:**
+**Headers for insert and upsert:**
 ```
 Prefer: return=representation    // Return inserted row
 Prefer: resolution=merge-duplicates  // Upsert behavior
@@ -99,12 +95,12 @@ Prefer: resolution=merge-duplicates  // Upsert behavior
 ---
 
 ### Update Row
-**PATCH /rest/v1/calls?id=eq.{call_id}**
+**PATCH /rest/v1/call_queue?id=eq.{row_id}**
 
 ```json
 {
-  "disposition": "Appointment Set",
-  "summary": "Customer interested in Business plan."
+  "status": "completed",
+  "disposition": "Appointment Set"
 }
 ```
 
@@ -114,29 +110,21 @@ Updated row object.
 ---
 
 ### Call RPC (Stored Procedure)
-**POST /rest/v1/rpc/validate_api_key**
+**POST /rest/v1/rpc/{your_function}**
+
+The body is the function's named arguments:
 
 ```json
 {
-  "p_api_key": "sk_live_xxx"
+  "p_phone_number": "+972501234567"
 }
-```
-
-**Response:**
-```json
-true
-```
-
-Or complex return type:
-```json
-{ "company_id": "uuid", "permissions": ["calls.create"] }
 ```
 
 ---
 
 ### Using SDK in Edge Function (preferred)
 ```typescript
-import { createClient } from "npm:@supabase/supabase-js";
+import { createClient } from "npm:@supabase/supabase-js@2";
 
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL")!,
@@ -144,40 +132,36 @@ const supabase = createClient(
 );
 
 // Query
-const { data: calls, error } = await supabase
-  .from("calls")
-  .select("id, from_number, disposition, summary")
-  .eq("company_id", companyId)
-  .order("created_at", { ascending: false })
+const { data: pending, error } = await supabase
+  .from("call_queue")
+  .select("id, phone_number, attempts")
+  .eq("status", "pending")
+  .order("next_attempt_at", { ascending: true })
   .limit(10);
 
 // Insert
-const { data: newCall, error: insertError } = await supabase
-  .from("calls")
-  .insert({ from_number: phone, company_id: companyId })
+const { data: row, error: insertError } = await supabase
+  .from("call_queue")
+  .insert({ phone_number: phone, agent_id: agentId, from_number: fromNumber })
   .select()
   .single();
 
 // Update
 const { error: updateError } = await supabase
-  .from("calls")
-  .update({ disposition, summary })
-  .eq("id", callId);
+  .from("call_queue")
+  .update({ status: "completed", disposition })
+  .eq("id", rowId);
 
 // Upsert
 const { error: upsertError } = await supabase
-  .from("leads")
-  .upsert({ phone, company_id: companyId, name: callerName }, { onConflict: "phone" });
-
-// RPC
-const { data, error: rpcError } = await supabase
-  .rpc("validate_api_key", { p_api_key: apiKey });
+  .from("do_not_call")
+  .upsert({ phone_number: phone, reason: "Not Interested" }, { onConflict: "phone_number" });
 ```
 
 ---
 
-### Call Edge Function from External System
-**POST /functions/v1/{function_name}**
+### Place a Call from an Edge Function
+**POST https://api.goyappr.com/calls**
 
 ```typescript
 const res = await fetch(
@@ -187,36 +171,53 @@ const res = await fetch(
     headers: {
       Authorization: `Bearer ${YAPPR_API_KEY}`,
       "Content-Type": "application/json",
+      "Idempotency-Key": `queue-${rowId}-${attempt}`, // new key per attempt, same key on a resend
     },
-    body: JSON.stringify({ to: phone, agentId }),
+    body: JSON.stringify({
+      agent_id: agentId,
+      to: phone,        // an Israeli (+972) number
+      from: fromNumber, // a number on the Yappr account
+      metadata: { call_queue_id: rowId },
+    }),
   }
 ).then(r => r.json());
+// 202: res.request_id — follow it with GET /call-requests/{id}
 ```
 
 ---
 
 ### Realtime Subscription (from browser/Node)
+
+The template tables have row level security on and no policy, so a client holding the anon key or a user's token
+receives nothing until you add a `select` policy for it. Also add the table to the `supabase_realtime` publication.
+For example, for signed-in users of your own app (everyone it matches can read every row):
+
+```sql
+create policy "signed-in users read call outcomes" on call_outcomes
+  for select to authenticated using (true);
+alter publication supabase_realtime add table call_outcomes;
+```
+
 ```typescript
 const channel = supabase
-  .channel("call-updates")
+  .channel("call-outcomes")
   .on("postgres_changes", {
-    event: "UPDATE",
+    event: "INSERT",
     schema: "public",
-    table: "calls",
-    filter: `company_id=eq.${companyId}`,
+    table: "call_outcomes",
   }, (payload) => {
-    console.log("Call updated:", payload.new);
+    console.log("Call finished:", payload.new);
   })
   .subscribe();
 ```
 
 ## Common Patterns
 
-### Store call outcome from workflow
+### Store call outcome from a follow-up
 ```typescript
-// In an edge function receiving the agent's analysis.ready follow-up:
-// callId = body.call.call_id, companyId = body.call.company_id,
-// disposition = body.call.disposition?.label, callSummary = body.call.analysis?.summary
+// In an edge function receiving the agent's analysis.ready follow-up (body = { call })
+const { call } = await req.json();
+
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL")!,
   Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
@@ -225,21 +226,22 @@ const supabase = createClient(
 await supabase
   .from("call_outcomes")
   .insert({
-    call_id: callId,
-    company_id: companyId,
-    caller_phone: callerPhone,
-    caller_name: callerName,
-    disposition,
-    summary: callSummary,
-    crm_synced: false,
+    call_queue_id: call.call_metadata?.call_queue_id ?? null,
+    yappr_call_id: call.call_id,
+    // the other party: the number you called, or the number that called you
+    phone_number: call.call_direction === "outbound" ? call.callee_number : call.caller_number,
+    agent_id: call.agent_id,
+    disposition: call.disposition?.label ?? null,
+    summary: call.analysis?.summary ?? null,
+    duration_seconds: call.duration_seconds ?? null,
   });
 ```
 
 ## Gotchas & Rate Limits
 
-- **RLS (Row Level Security)**: Service role key bypasses RLS. Anon key respects RLS. Use service role in edge functions, never expose it client-side.
+- **RLS (Row Level Security)**: Service role key bypasses RLS. Anon key respects RLS. Use service role in edge functions, never expose it client-side. Enable RLS on every table you create: without it, anyone with the anon key can read it.
 - **Column names are snake_case**: Supabase tables use snake_case. The JS SDK returns them as snake_case too.
 - **`Prefer: return=representation`**: Without this header, POST/PATCH returns empty body. Add to get the created/updated row back.
 - **Rate limits**: Supabase free plan: 500MB DB, 1M edge function invocations/month. Pro: 8GB, 2M invocations. API requests: no hard limit but subject to connection pooling (max 60 direct connections on Pro).
-- **JSONB columns**: Store arbitrary metadata in `jsonb` columns. Filter with: `?metadata->>'key'=eq.value` or via SDK: `.eq("metadata->key", value)`.
+- **JSONB columns**: Store arbitrary metadata in `jsonb` columns. Filter with: `?metadata->>key=eq.value` or via SDK: `.eq("metadata->>key", value)`.
 - **Migration files**: All schema changes in `/supabase/migrations/*.sql`. Never modify production schema via Dashboard SQL editor.

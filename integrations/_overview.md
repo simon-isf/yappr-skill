@@ -100,7 +100,7 @@ Use this file to decide which integration docs to open for a given task.
 - `bit-pay.md` — Bit (Bank Hapoalim) and PayMe payment links
 - `tranzila.md` — Tranzila payment gateway (Israeli market)
 - `cardcom.md` — Cardcom payment gateway (widely used Israeli acquirer)
-- `meshulam.md` — Meshulam payment links and recurring billing
+- `meshulam.md` — Grow (formerly Meshulam) payment links
 - `pelecard.md` — Pelecard payment gateway (POS + e-commerce)
 - `icount.md` — iCount — Israeli accounting, invoicing, receipts
 - `green-invoice.md` — Green Invoice (חשבונית ירוקה) — most popular Israeli digital invoicing
@@ -115,7 +115,7 @@ Use this file to decide which integration docs to open for a given task.
 - `bit-pay.md` — Bit / PayMe — Israeli payment links
 - `tranzila.md` — Tranzila — Israeli payment gateway
 - `cardcom.md` — Cardcom — Israeli payment gateway, token charging
-- `meshulam.md` — Meshulam — Israeli payment links and subscriptions
+- `meshulam.md` — Grow (formerly Meshulam) — Israeli payment links
 - `pelecard.md` — Pelecard — Israeli POS and e-commerce payments
 
 ### Data / Spreadsheets

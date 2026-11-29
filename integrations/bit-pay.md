@@ -169,9 +169,9 @@ Send `payment_url` to the caller via WhatsApp or SMS. The page offers Bit, credi
 
 ## Common Patterns
 
-### Send payment link after call (PayMe via Yappr webhook)
+### Send payment link after call (PayMe from an After follow-up)
 ```typescript
-// Deno edge function — called from Yappr post-call webhook
+// Deno edge function — the endpoint of an HTTP tool on an After trigger (analysis.ready)
 const PAYME_SELLER_ID = Deno.env.get("PAYME_SELLER_ID")!;
 const PAYME_BASE = "https://ng.cashcow.co.il";
 

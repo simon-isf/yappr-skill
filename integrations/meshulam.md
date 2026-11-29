@@ -1,252 +1,103 @@
-# Meshulam
+# Grow (formerly Meshulam, משולם)
 
-> **Use in Yappr context**: After a sales call, generate a payment link using the caller's phone number and send it to them via WhatsApp — covers one-time payments, installments, and recurring billing for service businesses.
+> **Use in Yappr context**: During a call, create a Grow payment link for the agreed amount; Grow can send it by SMS or email, and the caller pays on Grow's page (card, Bit and more). The agent never takes card numbers. Checked against [developers.grow.business](https://developers.grow.business/reference/create-payment-link) on 29 November 2026.
 
-## Authentication
+## Access and authentication
 
-Meshulam uses an API key passed as a request header on every call.
+- Ask Grow for API permission. Each business gets a `userId` and a `pageCode` per payment method; platforms serving many businesses also send their `apiKey`.
+- Sandbox and production have separate identifiers. **Production identifiers are issued after Grow reviews your integration** (several business days; support@grow.business).
+- Requests must come from a **server**; browser calls are blocked. **No special characters** in any parameter.
+- Send an **`x-api-key` header** with your requests ([error list](https://developers.grow.business/reference/errors): `403` when it is missing). Grow publishes the production value on [Transition to Production](https://developers.grow.business/reference/live-environment); ask Grow for the sandbox one.
 
-```
-api_key: {your_api_key}
-```
+Store `GROW_USER_ID`, `GROW_PAGE_CODE`, `GROW_X_API_KEY` (and `GROW_API_KEY` for platforms) as secrets on your own endpoint.
 
-Get credentials: Meshulam dashboard → Settings (הגדרות) → API → copy your API key.
+## Base URLs
 
-Store as `MESHULAM_API_KEY` in Supabase Vault / edge function secrets.
+| | Host |
+|---|---|
+| Sandbox | `https://sandbox.meshulam.co.il` (the CreatePaymentLink reference also lists `sandboxapi.grow.link`) |
+| Production | `https://secure.meshulam.co.il` |
 
-## Base URL
-
-- **Sandbox**: `https://sandbox.meshulam.co.il/api/v1`
-- **Production**: `https://admin.meshulam.co.il/api/v1`
-
-Store the active base URL as `MESHULAM_BASE_URL` in secrets so you can switch between environments without code changes.
+Paths live under `/api/light/server/`. Requests are `multipart/form-data`. Responses: `{ "status": 1 | 0, "err": "" | { "id", "message" }, "data": … }`.
 
 ## Key Endpoints
 
-### Create Payment Link
-**POST /transactions/create**
+### Create a payment link
+`POST /api/light/server/1.1/CreatePaymentLink`
 
-Creates a hosted payment page and returns a link to send to the caller.
+| Field | Required | Notes |
+|---|---|---|
+| `userId`, `pageCode` | yes | |
+| `title` | yes | Internal name of the page |
+| `paymentLinkType` | yes | `2` = link closes after one payment |
+| `isActive` | yes | `1` |
+| `paymentTypes[0][type]` | yes | `payments` |
+| `paymentTypes[0][payments][paymentsPaymentNum]` | one of these two | fixed number of payments, 1–12 |
+| `paymentTypes[0][payments][paymentsMaxPaymentNum]` | one of these two | payer chooses, 2–12 |
+| `pageFieldSettings[fullName][value]` | yes | at least two names |
+| `pageFieldSettings[phone][value]` | yes | Israeli mobile, `05XXXXXXXX` |
+| `products[data][0][name]`, `[price]`, `[vatType]` | yes | `vatType` 1 regular VAT, 3 exempt business |
+| `sendingMode`, `messageText` | no | `1` SMS, `2` email; text required when sending |
+| `pageFieldSettings[email][value]` | no | |
+| `transactionType[n]` | no | 1 card, 6 Bit, 13 Apple Pay, 14 Google Pay, 15 bank transfer, 5 PayBox |
+| `notifyUrl`, `successUrl`, `cField1`… `cField9` | no | |
 
-```http
-POST /transactions/create
-api_key: your_api_key
-Content-Type: application/json
+### Server callback
+Grow posts the completed payment to `notifyUrl`: `status`, `data.transactionId`, `data.transactionToken`, `data.asmachta`, `data.sum`, `data.fullName`, `data.payerPhone`, `data.paymentLinkProcessId`, `data.paymentLinkProcessToken`, …
+Return HTTP 200, then call ApproveTransaction. Allow Grow's [server IPs](https://developers.grow.business/reference/ip-address) if a firewall protects the address. Never show `processId` or `processToken` to the payer.
 
-{
-  "pageCode": "abc123",
-  "sum": 500,
-  "description": "ייעוץ עסקי - תשלום",
-  "fullName": "יונתן כהן",
-  "phoneNumber": "0501234567",
-  "email": "yonatan@example.com",
-  "maxPayments": 1
-}
-```
+### Approve transaction
+`POST /api/light/server/1.0/approveTransaction` (form data): `pageCode` plus the fields from the callback (`transactionId`, `transactionToken`, `transactionTypeId`, `paymentType`, `sum`, `asmachta`, payer fields, card fields, `processId`, `processToken`, payment-link ids).
+It only acknowledges: the charge happens either way. Without it Grow resends the update up to 5 more times. Do not send it for J4/J5 or token charges.
 
-Response:
-```json
-{
-  "success": true,
-  "data": {
-    "transactionId": "txn_abc123",
-    "url": "https://pay.meshulam.co.il/p/abc123xyz",
-    "pageCode": "abc123"
-  }
-}
-```
+### Payment link info
+`POST /api/light/server/1.0/getPaymentLinkInfo` — `pageCode`, `paymentLinkProcessId`, `paymentLinkProcessToken`.
 
-> Send `data.url` to the caller via WhatsApp. Always check `success: true` — HTTP 200 is returned even for errors.
+## Errors worth handling
 
----
+| Code | Meaning |
+|---|---|
+| 54 | Missing required field |
+| 271 | Amount too high for Bit (above ₪3,600) |
+| 300 | Business not allowed to use the API |
+| 403 | `x-api-key` header missing |
+| 701 | Bad `userId` / `pageCode` |
+| 717 | Name or phone missing or invalid |
 
-### Get Transaction Status
-**GET /transactions/{transactionId}**
+## Using it from a Yappr agent
 
-```http
-GET /transactions/txn_abc123
-api_key: your_api_key
-```
-
-Response:
-```json
-{
-  "success": true,
-  "data": {
-    "transactionId": "txn_abc123",
-    "status": "completed",
-    "sum": 500,
-    "fullName": "יונתן כהן",
-    "phoneNumber": "0501234567",
-    "email": "yonatan@example.com",
-    "cardToken": "tok_xyz789",
-    "paymentDate": "2025-04-12T10:30:00.000Z"
-  }
-}
-```
-
-**`status` values**: `pending`, `completed`, `failed`, `cancelled`.
-
----
-
-### Charge Saved Token (Recurring)
-**POST /transactions/charge**
-
-Charge a card token saved from a previous completed transaction. Used for subscription billing or installment collection.
-
-```http
-POST /transactions/charge
-api_key: your_api_key
-Content-Type: application/json
-
-{
-  "pageCode": "abc123",
-  "cardToken": "tok_xyz789",
-  "sum": 500,
-  "description": "מנוי חודשי - אפריל 2025",
-  "fullName": "יונתן כהן",
-  "phoneNumber": "0501234567"
-}
-```
-
-Response:
-```json
-{
-  "success": true,
-  "data": {
-    "transactionId": "txn_new456",
-    "status": "completed",
-    "sum": 500,
-    "approvalNumber": "012345"
-  }
-}
-```
-
----
-
-### Webhook — Payment Completion
-
-Meshulam sends a `POST` to your configured webhook URL when a payment is completed.
-
-Configure in: Meshulam dashboard → page settings → Webhook URL.
-
-Example payload:
-```json
-{
-  "transactionId": "txn_abc123",
-  "status": "completed",
-  "sum": 500,
-  "fullName": "יונתן כהן",
-  "phoneNumber": "0501234567",
-  "email": "yonatan@example.com",
-  "cardToken": "tok_xyz789",
-  "pageCode": "abc123",
-  "approvalNumber": "012345",
-  "paymentDate": "2025-04-12T10:30:00.000Z"
-}
-```
-
-Respond with HTTP 200 to acknowledge. Meshulam will retry on non-200 responses.
-
-## Common Patterns
-
-### Post-call workflow
+Add your endpoint as a webhook tool with `name` and `amount` as inputs. The request carries the call under `call`; convert the customer's `+972…` number to `05…`. On an inbound call that is `call.caller_number`, on an outbound call `call.callee_number`.
 
 ```typescript
-// supabase/functions/_shared/meshulam.ts
-// Deno edge function helper — generate payment link after a Yappr call
+import { GrowClient, toLocalMobile } from "../_shared/integrations/meshulam.ts";
 
-const BASE = Deno.env.get("MESHULAM_BASE_URL")!; // sandbox or production URL
-const API_KEY = Deno.env.get("MESHULAM_API_KEY")!;
-const PAGE_CODE = Deno.env.get("MESHULAM_PAGE_CODE")!;
+// Sandbox by default: pass "https://secure.meshulam.co.il" as the second argument for production.
+const grow = new GrowClient({
+  userId: Deno.env.get("GROW_USER_ID")!,
+  pageCode: Deno.env.get("GROW_PAGE_CODE")!,
+  xApiKey: Deno.env.get("GROW_X_API_KEY")!,
+});
 
-const headers = {
-  "api_key": API_KEY,
-  "Content-Type": "application/json",
-};
+Deno.serve(async (req) => {
+  const { name, amount, call } = await req.json();
+  const customer = call.call_direction === "outbound" ? call.callee_number : call.caller_number;
 
-export async function createPaymentLink(params: {
-  phone: string;           // local Israeli format: 05X... (no E.164 needed)
-  fullName: string;
-  amount: number;          // NIS, whole number
-  description: string;
-  email?: string;
-  maxPayments?: number;    // 1 = single payment; >1 = installments
-}): Promise<{ url: string; transactionId: string }> {
-  const res = await fetch(`${BASE}/transactions/create`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      pageCode: PAGE_CODE,
-      sum: params.amount,
-      description: params.description,
-      fullName: params.fullName,
-      phoneNumber: params.phone,
-      ...(params.email ? { email: params.email } : {}),
-      maxPayments: params.maxPayments ?? 1,
-    }),
+  await grow.createPaymentLink({
+    title: "תשלום מקדמה",
+    fullName: name,
+    phone: toLocalMobile(customer),
+    productName: "מקדמה",
+    price: Number(amount),
+    sendBy: "sms",
+    messageText: "הלינק לתשלום מצורף",
+    customField: call.call_id?.replaceAll("-", ""), // no special characters
   });
-
-  const data = await res.json();
-
-  // Meshulam returns HTTP 200 even for errors — always check success field
-  if (!data.success) {
-    throw new Error(`Meshulam error: ${JSON.stringify(data)}`);
-  }
-
-  return { url: data.data.url, transactionId: data.data.transactionId };
-}
-
-export async function chargeToken(params: {
-  cardToken: string;
-  phone: string;
-  fullName: string;
-  amount: number;
-  description: string;
-}): Promise<{ transactionId: string; approvalNumber: string }> {
-  const res = await fetch(`${BASE}/transactions/charge`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      pageCode: PAGE_CODE,
-      cardToken: params.cardToken,
-      sum: params.amount,
-      description: params.description,
-      fullName: params.fullName,
-      phoneNumber: params.phone,
-    }),
-  });
-
-  const data = await res.json();
-
-  if (!data.success) {
-    throw new Error(`Meshulam token charge error: ${JSON.stringify(data)}`);
-  }
-
-  return {
-    transactionId: data.data.transactionId,
-    approvalNumber: data.data.approvalNumber,
-  };
-}
-
-export async function getTransactionStatus(transactionId: string) {
-  const res = await fetch(`${BASE}/transactions/${transactionId}`, { headers });
-  const data = await res.json();
-  if (!data.success) {
-    throw new Error(`Meshulam status error: ${JSON.stringify(data)}`);
-  }
-  return data.data;
-}
+  return Response.json({ sent: true });
+});
 ```
 
-## Gotchas & Rate Limits
+## Gotchas
 
-- **`success: false` on HTTP 200** — this is the most common integration mistake. Meshulam always returns HTTP 200 regardless of outcome. Check `data.success` before using any response data.
-- **`pageCode`** — Every Meshulam payment page has a code visible in the dashboard. This is the template controlling the payment page appearance, supported payment methods, and webhook destination. You must create at least one page in the dashboard before using the API.
-- **Phone format** — Local Israeli format (`0501234567`, `0521234567`) is accepted natively. Do not convert to E.164.
-- **Sandbox vs production** — Different hostnames entirely (`sandbox.meshulam.co.il` vs `admin.meshulam.co.il`). Keep as an env var to avoid hardcoding.
-- **Card tokens** — The `cardToken` field appears in the webhook payload and in `GET /transactions/{id}` after a completed payment. Store it linked to the customer record to enable future recurring charges.
-- **Installments** — Set `maxPayments > 1` to allow the payer to split into installments on the payment page. Each installment becomes a separate charge event with its own webhook notification.
-- **Webhook setup** — Webhooks are configured per payment page in the Meshulam dashboard, not per API call. If you use multiple page codes, each needs its webhook URL configured separately.
-- **Rate limits** — Meshulam does not publish explicit rate limits. Standard precautions apply — no burst loops, implement exponential backoff on failure.
-- **Amounts** — Pass as whole NIS values (e.g., `500` = ₪500). No agorot conversion.
+- A caller with a foreign or landline number cannot receive a link.
+- Names need two words: have the agent ask for first and last name.
+- Handle repeated callbacks idempotently (dedupe on `transactionId`).

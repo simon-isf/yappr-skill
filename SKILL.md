@@ -87,7 +87,7 @@ on the same draft, so a person and an API key can take turns on one agent.
 
 1. **Create the draft.** Dashboard: **Agents → New agent** (name, call language, what it
    should do in plain words). API: `POST /agents` with `name`, `language` (default `he`; send
-   `en` for English) and `workflow.global_instructions` — or `template` — and an
+   `en` for English, another call language code, or `multi`) and `workflow.global_instructions` — or `template` — and an
    `Idempotency-Key` header. The answer is a draft: nothing is published, Strict Mode is off,
    and the starter holds one conversation step and a closing route.
 2. **Open the canvas.** Dashboard: the agent's **Workflow** tab is one canvas in three columns,
@@ -438,6 +438,7 @@ Find free time tool, a before-call step and the instruction text) or asks the bu
 Publish before you call: an unpublished workflow agent returns
 `409 WORKFLOW_UNPUBLISHED`. `POST /calls` then answers `202`, not `201` — the call is
 accepted first and placed afterwards. Treat that `202` as success, not as backpressure.
+`to` must be an Israeli number (`+972…`): any other country is `400 invalid_destination`.
 
 Always send an `Idempotency-Key`, and keep the identical body and key across retries. A
 `503 WORKFLOW_ADMISSION_UNAVAILABLE` means no call was placed; retry the same request
@@ -593,11 +594,12 @@ Every integration has a typed TypeScript client in `templates/integrations/`. Us
 **Import pattern** (from a Supabase edge function or template function):
 
 ```typescript
-import { HubSpotClient } from "../../integrations/hubspot/index.ts";
-// or copy the file into your edge function's directory
+// From templates/functions/. In your own edge function, copy the file into
+// _shared/integrations/ and import it from there.
+import { HubSpotClient } from "../integrations/hubspot.ts";
 
 const crm = new HubSpotClient(Deno.env.get("HUBSPOT_TOKEN")!);
-const contact = await crm.createContact({ email: "customer@example.com", phone: "+972501234567" });
+const contact = await crm.createContact({ properties: { email: "customer@example.com", phone: "+972501234567" } });
 ```
 
 **Available clients** (76 total — one per integration):
@@ -637,12 +639,14 @@ new MailerLiteClient(apiKey)
 new FreshdeskClient(apiKey, subdomain)
 new ZendeskClient(subdomain, email, apiToken)
 new KommoClient(subdomain, accessToken)
-new ActiveCampaignClient(accountUrl, apiKey)
+new ACClient(accountUrl, apiKey)                 // ActiveCampaign
 
 // Multi-credential
+new CardcomClient(terminalNumber, apiName) // optional: fetchFn, apiPassword
+new GrowClient({ userId, pageCode, xApiKey }, baseUrl) // meshulam.ts
 new GreenApiClient(instanceId, apiToken)
 new WixCrmClient(apiKey, siteId)
-new AcuitySchedulingClient(userId, apiKey)
+new AcuityClient(userId, apiKey)
 new MindbodyClient(apiKey, siteId, username, password)
 
 // OAuth (caller manages token refresh)
@@ -651,18 +655,18 @@ new SalesforceClient(accessToken, instanceUrl)
 new KeapClient(accessToken)
 
 // Auto-refreshing token (managed internally)
-new GreenInvoiceClient(apiId, apiSecret)   // 30-min JWT, auto-refreshes
-new ICountClient(companyId, username, password)  // session-based, auto-refreshes
-new SimplyBookMeClient(company, loginName, password)  // X-Token, auto-refreshes
+new GreenInvoiceClient(apiId, apiSecret)   // 1h OAuth token, auto-refreshes
+new ICountClient(apiToken)                 // Bearer API token
+new SimplyBookClient(company, loginName, password)  // X-Token, auto-refreshes
 new ZoomClient(accountId, clientId, clientSecret)  // 1h OAuth, auto-refreshes
 
 // Webhook-based (no class, export functions)
 // facebook-lead-ads: verifyFacebookSignature(), parseFacebookLeadPayload()
-// tally-forms: verifyTallySignature(), parseTallyPayload()
+// tally-forms: verifyTallySecret(), parseTallyWebhookPayload()
 // typeform: verifyTypeformSignature(), parseTypeformWebhookPayload()
 // linkedin-lead-gen: verifyLinkedInSignature(), parseLinkedInWebhookPayload()
 // tiktok-lead-gen: verifyTikTokSignature() + TikTokLeadApiClient
-// google-lead-forms: parseGoogleLeadFormPayload()
+// google-lead-forms: verifyGoogleLeadKey(), parseGoogleLeadPayload()
 // zapier, n8n, make-com, pluga: webhook sender clients
 ```
 
@@ -670,11 +674,7 @@ new ZoomClient(accountId, clientId, clientSecret)  // 1h OAuth, auto-refreshes
 
 75 of 76 clients are **zero-dependency** — they use only Deno's built-in Web APIs (`fetch`, `URL`, `Headers`, `URLSearchParams`, `crypto`). No install step, no `node_modules`.
 
-The single exception is `mailchimp.ts`, which uses `npm:md5` to compute subscriber hashes. In Deno 2, `npm:` specifiers are resolved automatically — no manual install required. Just make sure the project's `deno.json` includes:
-```json
-{ "nodeModulesDir": "auto" }
-```
-This is already set in `templates/integrations/deno.json`. If you copy `mailchimp.ts` into a Supabase edge function project, that project's `deno.json` will handle it — Supabase's Deno runtime resolves `npm:` imports natively.
+The single exception is `mailchimp.ts`, which uses `npm:md5` to compute subscriber hashes. Deno 2 and Supabase Edge Functions resolve `npm:` specifiers on their own — no install step.
 
 **Type-checking:**
 
@@ -685,7 +685,7 @@ deno check *.ts
 
 ### Principle: Execute, Don't Teach
 
-When a user asks you to do something, DO IT — don't explain how they could do it themselves. Once their account is connected, you act through it. Create the agent, attach the tool, trigger the call. The only exceptions are genuinely destructive actions (deleting/deactivating) where you confirm first, billing charges where you always get explicit approval, and signing up and creating the first API key (**Account and API Key**), which only a person can do.
+When a user asks you to do something, DO IT — don't explain how they could do it themselves. Once their account is connected, you act through it. Create the agent, give it its tools, trigger the call. The only exceptions are genuinely destructive actions (deleting/deactivating) where you confirm first, billing charges where you always get explicit approval, and signing up and creating the first API key (**Account and API Key**), which only a person can do.
 
 ### Principle: Discovery First
 
@@ -823,8 +823,8 @@ Ask these in a natural conversation, not as a form. Group related questions. Ada
 
 **Business & call type:**
 1. What is the primary goal of this agent? (appointment booking / lead qualification / outbound sales / inbound support / survey / other)
-2. Will calls come in, go out, or both? (This decides how the **numbers** are bound in Phase 5 — `inbound_agent_id` to answer, `outbound_agent_id` or `agent_id` on `POST /calls` to place — not how the agent is created. One agent can do both.)
-3. Language: Hebrew, English, or both?
+2. Will calls come in, go out, or both? (This decides how the **numbers** are bound in Phase 5 — `inbound_agent_id` to answer, `outbound_agent_id` or `agent_id` on `POST /calls` to place — not how the agent is created. One agent can do both. Outbound calls and transfers to a phone number reach Israeli numbers (`+972`) only: if the people to call are elsewhere, say so before building.)
+3. Language: what will callers speak? Hebrew (default), English, another call language (Arabic, Russian, French, Spanish and more), or `multi`, which answers in whatever language the caller speaks (see **Language Codes** in `yappr-api.md`)
 4. Do you need multiple agents for different use cases — e.g., a sales agent and a support agent with different instructions, voices, or tools?
 
 **Persona & voice:**
@@ -862,7 +862,7 @@ DISCOVERY CONFIG
 Agents needed: [list each agent with its purpose, language, tone]
 Starting point: template inbound / qualify / reminder, or own instructions (one per agent)
 Call direction: inbound / outbound / both (bound on the number, not the agent)
-Languages: he / en
+Language: he / en / another call language code / multi (one per agent)
 Tools needed: [list tool names and their integrations]
 Scheduling system: [name or none]
 Lead source: [source name]
@@ -1130,13 +1130,13 @@ Compare dispositions needed (from discovery config) against dispositions that al
 curl -s -X POST "https://api.goyappr.com/dispositions" \
   -H "Authorization: Bearer $YAPPR_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"label": "Appointment Set", "color": "#22c55e"}'
+  -d '{"label": "Demo Booked", "color": "#22c55e"}'
 ```
 
 **Default dispositions already seeded per company** (do not recreate):
-Interested, Not Interested, Callback Requested, Appointment Set, Issue Resolved, Voicemail, Wrong Number, Do Not Call, No Answer, Failed
+Interested, Not Interested, Callback Requested, Appointment Set, Issue Resolved, Wrong Number, Voicemail, Do Not Call, No Answer, Failed, Unclassified, Transferred to a Person
 
-Seeded labels carry `is_protected: true` and refuse delete (older workspaces have six, newer all ten, so read the flag from `GET /dispositions` rather than this list). They can be renamed, but the platform finds No Answer, Failed, Voicemail and the others it sets by name, so leave their labels alone.
+Six are protected and refuse delete (`is_protected: true`): No Answer, Failed, Voicemail, Unclassified, Transferred to a Person and Do Not Call — read the flag from `GET /dispositions` rather than this list. They can be renamed, but the platform finds No Answer, Failed, Voicemail, Unclassified and Transferred to a Person by name, so leave those labels alone.
 
 No Answer and Failed are set by the platform, Voicemail also when the call had no real back-and-forth; the AI classifier picks the rest. If the post-call analysis fails, the call gets `Unclassified`.
 
@@ -1406,7 +1406,7 @@ import { GoogleCalendarClient } from "../_shared/integrations/google-calendar.ts
 import { GreenApiClient } from "../_shared/integrations/greenapi-whatsapp.ts";
 import { HubSpotClient } from "../_shared/integrations/hubspot.ts";
 
-const calendar = new GoogleCalendarClient(Deno.env.get("GOOGLE_ACCESS_TOKEN")!);
+const calendar = new GoogleCalendarClient(Deno.env.get("GOOGLE_ACCESS_TOKEN")!, "primary");
 const whatsapp = new GreenApiClient(Deno.env.get("GREEN_API_INSTANCE")!, Deno.env.get("GREEN_API_TOKEN")!);
 const crm = new HubSpotClient(Deno.env.get("HUBSPOT_TOKEN")!);
 ```
@@ -1621,23 +1621,10 @@ A `call_queue` table in Supabase holds pending calls. A cron job or edge functio
 // 5. Mark lead as dispatched in queue
 ```
 
-If Supabase is available, scaffold this function. The schema for the queue table:
-
-```sql
-create table call_queue (
-  id uuid primary key default gen_random_uuid(),
-  lead_id uuid references leads(id),
-  agent_id uuid not null,
-  phone_number text not null,
-  variables jsonb default '{}',
-  metadata jsonb default '{}',
-  status text default 'pending', -- pending, dispatched, failed
-  attempt_count int default 0,
-  scheduled_for timestamptz,
-  dispatched_at timestamptz,
-  created_at timestamptz default now()
-);
-```
+If Supabase is available, scaffold it from `templates/functions/dispatch-calls.ts` (with
+`receive-lead.ts` to fill the queue and `yappr-webhook-handler.ts` for outcomes and retries)
+and create the tables with `templates/migrations/001_call_queue.sql` and `002_contacts.sql`.
+The functions read those columns, so use that schema as it is.
 
 **Pattern 3: Automation Platform (Make / n8n)**
 Best for: lead sources that already use Make/n8n (e.g., Facebook Lead Ads → Make → Yappr).
@@ -2259,7 +2246,7 @@ curl -s -X POST "https://api.goyappr.com/phone-numbers/UUID/release" \
 ```
 `released: false` with `release_at` means it is kept until that date (shown as `scheduled_release_at` on `GET /phone-numbers`); `released: true` means it was released now (payment overdue, or no subscription). Undo before that date with `POST /phone-numbers/UUID/keep`. A campaign still calling from the number (`409 NUMBER_IN_CAMPAIGN`) or a call in progress (`409 NUMBER_ON_LIVE_CALL`) blocks the release: move the campaign to another number first. A number from the customer's own Telnyx account or phone system is never released here (`yappr-api.md` → Phone Numbers → `POST /phone-numbers/{id}/release`).
 
-### Step 5.1b — Option B: inbound from the customer's own phone system (no Yappr number needed)
+### Step 5.1b — Option B: calls through the customer's own phone system (no Yappr number needed)
 
 When the customer already has a business line and a phone system they want to keep, route calls from that system to a Yappr agent through a SIP endpoint instead of buying a Yappr number. Use this when:
 
@@ -2515,9 +2502,10 @@ Two options — offer both:
 https://app.goyappr.com/he/agents/AGENT_ID
 ```
 
-Direct link to the agent's page in the Yappr dashboard. On its Test tab, press "Start test
-call" to speak with the agent in the browser — this needs a **published** workflow; an
-unpublished agent's Test tab offers "Publish now" / "Go to the workflow" instead of a call, so publish first
+Direct link to the agent's page in the Yappr dashboard. Press **Test → In the browser**, then
+"Start test call", to speak with the agent in the browser — this needs a **published** workflow;
+for an unpublished agent the test panel offers "Publish now" / "Go to the workflow" instead of a
+call, so publish first
 (`POST /agents/:id/workflow/publish`, Step 1B.4) if it is not live yet. To rehearse the
 same way without a browser click, mint a session with `POST /calls {"type":"web"}` (see
 **PHASE 3B** above) or hand out a `POST /shared-links` page. **Do not** reach for
@@ -2582,6 +2570,7 @@ Three things to say to the user before you build one, because they surprise peop
 |---|---|
 | An agent, with a **positive** `max_call_duration_secs` | `GET /agents/:id` — `0` means the agent has no cap of its own, so each call can run to the platform's 65-minute limit; campaigns refuse it, because that worst case is far above any budget |
 | An active from-number | `GET /phone-numbers` — needs `is_active: true` and `status: "active"` |
+| Contacts with Israeli numbers | Campaigns call only `+972` numbers; anything else comes back in the enrolment report's `invalid_phone` with `reason: "country_not_allowed"` |
 | A reachable workspace calling window | `GET /call-windows` — this is the schedule the campaign obeys; confirm its `timezone` too (set it with `PUT /call-windows`) |
 | Credit above the call floor | `GET /billing` |
 | A compliance basis the user can attest to | Ask (see Step 6.4) |
@@ -3234,9 +3223,9 @@ curl -s "https://api.goyappr.com/affiliates/downline" \
 
 ## Skill Scope
 
-This skill covers: agents, tools, phone numbers (including SIP endpoints: calls from the customer's own phone system, Step 5.1b; and calling from and answering the customer's own Telnyx numbers, Step 5.1c), calls, dispositions, leads, lead tags, shared links, billing, and affiliate/referral reporting (read-only).
+This skill covers: agents, tools, phone numbers (including SIP endpoints: calls from, and through, the customer's own phone system, Step 5.1b; and calling from and answering the customer's own Telnyx numbers, Step 5.1c), calls, dispositions, leads, lead tags, shared links, billing, and affiliate/referral reporting (read-only).
 
-Out of scope: outbound calls through the customer's own SIP trunk (distinct from SIP endpoints, Step 5.1b, which bring calls in, and carrier accounts, Step 5.1c), team/user management, WhatsApp directly (only via webhook to an external service), model training, buying non-Israeli phone numbers (a number in the customer's own Telnyx account may be any country's, Step 5.1c), and affiliate enrolment, commission rates or payouts (the API reports them; only Yappr sets them).
+Out of scope: outbound calls through a SIP trunk (a username-and-password trunk only brings calls in; to call out, use a registered extension, Step 5.1b, or the customer's own Telnyx account, Step 5.1c), team/user management, WhatsApp directly (only via webhook to an external service), model training, calling or transferring to phone numbers outside Israel (`+972`), buying non-Israeli phone numbers (a number in the customer's own Telnyx account may be any country's, Step 5.1c), and affiliate enrolment, commission rates or payouts (the API reports them; only Yappr sets them).
 
 If a request is out of scope, say so clearly and offer the developer consultation link: **https://cal.com/yappr/skill-dev-consultation**
 
@@ -3324,8 +3313,6 @@ VAD (Voice Activity Detection) controls when the agent considers the caller done
 - "Agent doesn't hear short responses" → decrease `vad_confidence` or `vad_start_secs`
 
 The three `vad_*` settings apply to the standard voices only: on an expressive `gpt-live` voice they are refused with a `400` (that model runs its own turn-taking).
-
-**Architecture note:** The Yappr voice engine runs two VAD layers simultaneously. Platform VAD must always remain enabled — it's what lets the AI hear the audio stream. The three parameters above only affect the local Silero VAD layer used for pipeline-level turn-taking. Do not attempt to disable Platform VAD.
 
 ---
 
