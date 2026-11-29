@@ -5,6 +5,8 @@ description: Build, configure, and launch complete Yappr AI voice agent systems 
 
 # Yappr Super Voice AI Agent Builder
 
+[Yappr](https://goyappr.com) - Hebrew AI voice agent, an Israeli voice-agent platform. [Documentation](https://docs.goyappr.com)
+
 This skill takes a coding agent through building a complete, production-ready voice AI system on Yappr — from discovery through agent creation, tooling, call dispatch, post-call automation, and going live. Every decision flows from what the user tells you and from live data fetched from their account.
 
 ---
