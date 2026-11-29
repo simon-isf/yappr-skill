@@ -996,7 +996,7 @@ never answers one. A key limited to agents sees and uses only numbers its agents
 `{"agent_id", "available", "caller_line": "workspace" | "yappr" | null, "from"}`; `available: false`
 means there is no number to call from, so test in the browser instead.
 
-It is an ordinary outbound call: billed per minute at the agent's model price, shown in the call
+It is an ordinary outbound call: billed per minute at the workspace's call price, shown in the call
 log and `GET /calls` with `source: "test"`, and checked like every outbound call (the Do-Not-Call
 list, the outbound call window, the monthly spending limit, the $1.00 credit floor, capacity). Two
 answers differ from `POST /calls` because someone is waiting: outside the call window it is
@@ -7368,7 +7368,8 @@ and adjustment beside each day's usage, with an opening and closing balance — 
 
 ### GET /billing/rates
 
-What a minute of a phone call costs on each voice model, and the flat prices around it.
+What a minute costs this workspace: a phone call, a browser call, and the part of a call after it
+is passed to a person.
 **Scopes:** `billing:read` (a key limited to agents is `403 API_KEY_AGENT_SCOPED`, as for the rest of billing).
 
 **Response:**
@@ -7376,7 +7377,7 @@ What a minute of a phone call costs on each voice model, and the flat prices aro
 {
   "currency": "usd",
   "voice_models": [
-    { "model": "gemini-3.1-flash-live", "name": "Gemini 3.1 Flash Live", "rate_per_minute_cents": 30, "effective_from": "2026-09-01T00:00:00.000Z" }
+    { "model": "gemini-3.1-flash-live", "name": "Gemini 3.1 Flash Live", "rate_per_minute_cents": 30, "effective_from": null }
   ],
   "default_rate_per_minute_cents": 30,
   "browser_call_rate_per_minute_cents": 10,
@@ -7385,13 +7386,13 @@ What a minute of a phone call costs on each voice model, and the flat prices aro
 }
 ```
 
+Prices belong to the workspace: read them here rather than assuming them.
 `voice_models[].model` is the id an agent carries as `model`, in a stable order; its
-`rate_per_minute_cents` is the price before `ai_training_multiplier` and `effective_from` when it
-took effect (a call is charged the price in force when it ends). A call is charged at the price of
-the model it ran on; a call on a model with no price of its own, or whose model is not known, is
-charged `default_rate_per_minute_cents`. `browser_call_rate_per_minute_cents` covers browser calls
-(dashboard test calls, shared links, browser calls started through the API) and
-`after_transfer_rate_per_minute_cents` the part of a call after it is passed to a person.
+`rate_per_minute_cents` is the workspace's call price before `ai_training_multiplier`, the same on
+every model, and `default_rate_per_minute_cents` is that price too. `effective_from` is always
+`null`. `browser_call_rate_per_minute_cents` covers browser calls (dashboard test calls, shared
+links, browser calls started through the API) and `after_transfer_rate_per_minute_cents` the part
+of a call after it is passed to a person.
 `ai_training_multiplier` is `2` if the workspace opted out of AI training and `1` otherwise: the
 per-minute charge is the listed price times it, and each call's charge is rounded up to the next
 cent. To see what a call actually cost, read `GET /calls/{id}`.
@@ -7535,9 +7536,9 @@ the workspace's own Telnyx account (see **Carrier Accounts**) never pays it. The
 under Billing → Prices in the dashboard, which lists the premium under "Charged in this
 period" once a call has paid it.
 
-**When a price changed.** Prices change at an instant (the dashboard shows it to the
-minute, with its zone), and a call pays the price in force when its charge is written —
-the call sheet's cost tip says that moment. `GET /billing/rates` reads the current prices.
+**When a price changed.** A call pays the workspace's price in force when its charge is written,
+normally as the call ends. A charge that could not be written then is retried later and uses the
+price at that moment. `GET /billing/rates` reads the current prices.
 
 ---
 
