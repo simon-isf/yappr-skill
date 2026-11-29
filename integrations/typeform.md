@@ -235,13 +235,21 @@ export default async function handler(req: Request) {
   const phone = normalizeIsraeliPhone(getAnswer(answers, "phone") ?? "");
   const name = getAnswer(answers, "full_name") ?? "Unknown";
 
+  // `to` must be an Israeli (+972) number; `from` is a number on the Yappr account.
   await fetch("https://api.goyappr.com/calls", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${Deno.env.get("YAPPR_API_KEY")}`,
       "Content-Type": "application/json",
+      "Idempotency-Key": `typeform-${payload.form_response.token}`,
     },
-    body: JSON.stringify({ to: phone, agentId: AGENT_ID, metadata: { name } }),
+    body: JSON.stringify({
+      agent_id: AGENT_ID,
+      to: phone,
+      from: FROM_NUMBER,
+      variables: { LeadName: name },
+      metadata: { source: "typeform" },
+    }),
   });
 
   return new Response("ok");

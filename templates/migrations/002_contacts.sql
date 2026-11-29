@@ -63,3 +63,9 @@ create table if not exists appointments (
 create index if not exists idx_appointments_phone on appointments(phone_number);
 create index if not exists idx_appointments_scheduled_at on appointments(scheduled_at);
 create index if not exists idx_appointments_status on appointments(status);
+
+-- Row level security: ON, with no policy, as in 001_call_queue.sql. Contact data is never readable with the anon key;
+-- the service role key (edge functions) bypasses RLS.
+alter table contacts enable row level security;
+alter table contact_interactions enable row level security;
+alter table appointments enable row level security;

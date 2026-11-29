@@ -532,7 +532,7 @@ its response, not `null`.
       "name": "string",
       "description": "string | null",
       "voice": "string",
-      "language": "he" | "en",
+      "language": "he | en | ... | multi (see Language Codes)",
       "temperature": 0.5,
       "greeting_message": "string | null",
       "agent_speaks_first": true,
@@ -602,7 +602,7 @@ Fetch complete config of a single agent. Same two shapes as `GET /agents` above 
   "name": "string",
   "description": "string | null",
   "voice": "string",
-  "language": "he" | "en",
+  "language": "he | en | ... | multi (see Language Codes)",
   "temperature": 0.0 - 2.0,
   "greeting_message": "string | null",
   "agent_speaks_first": true | false,
@@ -655,9 +655,12 @@ endpoint's only credential; to change it, send the whole new URL, never the shor
 name a caller hears; the engine behind it is never set directly.
 
 **Turn-taking and interruption.** An agent stops the instant the caller starts
-talking — queued audio is dropped, on phone calls and browser calls alike — and
-it is free to react, interject or make listening noises while the caller speaks.
-Nothing on the platform suppresses that. To make an agent wait in silence until
+talking — queued audio is dropped, on phone calls and browser calls alike. The one
+exception is the first few seconds of its opening line on the standard voices: a
+caller's brief "hello" does not stop it (the agent says the line once, in full),
+while a caller who keeps talking over it does. The agent is also free to react,
+interject or make listening noises while the caller speaks. Nothing on the platform
+suppresses that. To make an agent wait in silence until
 the caller finishes, write the instruction into a conversation node's `instructions`
 (or `global_instructions`) on a workflow agent, or into `system_prompt` on a legacy
 one — it is the only thing that will.
@@ -678,8 +681,8 @@ identically, as do `0.70` and `1.00`. Move it across the default, not by 0.05.
 
 The eight expressive voices (`Keren`, `Eitan`, `Hila`, `Ido`, `Boaz`, `Tali`,
 `Erez`, `Efrat`) run their own turn-taking, so `temperature` and the three
-`vad_*` fields are rejected with `400` on an agent using one. They are
-interrupted exactly like every other agent.
+`vad_*` fields are rejected with `400` on an agent using one. They stop when the
+caller talks over them, like every other agent.
 
 On the Gemini voices a `temperature` below `0.3` is stored and returned as sent, and the agent
 speaks as if it were `0.3`: lower values sometimes made a call open on one word and a pause.
@@ -2009,8 +2012,9 @@ each `any_of` group requires at least one alternative. Unsupported completion/fi
 semantics fail visibly; a provider success flag does not prove remote jobs completed.
 Transfer definitions use `{kind:"transfer", destination, announce_transfer?,
 announce_message?, transfer_method?, pbx_feature_code?, pbx_feature_code_hangup_after_secs?}`
-with a fixed `destination`: an international number, or a SIP address of the caller's own
-phone system (**A transfer to a SIP address**, below). Create a separate tool for each named
+with a fixed `destination`: a phone number in international form (`+972501234567`; Yappr
+dials only Israeli `+972` numbers, so any other country is refused when the tool is saved), or
+a SIP address of the caller's own phone system (**A transfer to a SIP address**, below). Create a separate tool for each named
 destination; they are during-phone-only. Intrinsic End is not in this catalog.
 
 **A transfer tool's own transfer code.** On a call that arrived through an extension
@@ -2034,8 +2038,8 @@ WORKFLOW_TOOL_REQUEST_INVALID` at `/workflow/<field>`: `transfer_method_invalid`
 arrive through an extension endpoint. An agent moved to a workflow keeps each transfer's own
 code, hang-up time included.
 
-**A transfer to a SIP address.** A transfer tool's `destination` holds either an
-international number or a SIP address (`sip:` or `sips:`, form `sip:user@host[:port]`, for
+**A transfer to a SIP address.** A transfer tool's `destination` holds either a `+972`
+phone number in international form or a SIP address (`sip:` or `sips:`, form `sip:user@host[:port]`, for
 example `sip:reception@pbx.example.com`; at most 256 characters, user part required, no
 password and no `?headers`). A SIP address asks the caller's own phone system to place the
 new call (SIP REFER) instead of Yappr dialling, and works only on calls that arrived over a
@@ -2047,7 +2051,7 @@ see **SIP Endpoints**): a call that arrived on a SIP-address-only endpoint
 (`auth_mode: "uri"`) is not a trunk call, so a SIP-address destination there gets
 `REFER_ONLY_ON_SIP_TRUNK` and the agent keeps helping. A phone number on a trunk call gets
 `UNAVAILABLE_ON_SIP_TRUNK` (a trunk or extension call cannot dial out), and the agent keeps helping then
-too. Anything not starting with `sip:`/`sips:` must be an international number, and a
+too. Anything not starting with `sip:`/`sips:` must be a `+972` phone number in international form, and a
 malformed value that does start that way is refused when the tool is saved: `422
 WORKFLOW_TOOL_REQUEST_INVALID`, at `/workflow/destination`. The customer's phone system
 must accept REFER, be able to reach the address, and have the new call answered within
@@ -2864,6 +2868,7 @@ Search available Israeli numbers to purchase.
 |-------|------|----------|-------|
 | `limit` | int | no | default 10 |
 | `areaCode` | string | no | Omit for all available numbers |
+| `page` | int | no | Next page of results (`pagination` in the answer) |
 
 **Response:**
 ```json
@@ -3587,7 +3592,7 @@ curl -s -X PATCH "https://api.goyappr.com/sip-endpoints/ENDPOINT_ID" \
 |---|---|
 | `enabled` | Required whenever `outbound` is sent. `false` switches off and keeps the number (switched off). `true` also lifts a pause. |
 | `caller_number` | E.164, the number the phone system shows. Required the first time. Changing it keeps the same `phone_number_id`. |
-| `dial_format` | `national` (default; 05X…, Israeli numbers only) or `e164` (the PBX receives the country code without the plus: 972…; any country it allows). |
+| `dial_format` | `national` (default; 05X…, Israeli numbers only) or `e164` (the PBX receives the country code without the plus: 972…). In both formats Yappr places calls only to Israeli (`+972`) numbers. |
 | `dial_prefix` | Outside-line prefix: one digit (`0`-`9`), or `null`. |
 
 - GET answers `register.outbound`: `null`, or `{enabled, caller_number, phone_number_id, dial_format, dial_prefix, paused}`; `paused` is `{reason: "phone_system_refused", since, last_sip_code}` after three refusals in a row (campaigns from the number pause too).
@@ -3675,7 +3680,7 @@ extension Yappr registers as, with RFC 2833 DTMF, and tells you which code their
 ### A transfer to a SIP address
 
 A transfer destination (a workflow agent's transfer tool, under Tools; an agent still on the
-previous engine has its transfer tool or a flow `transfer` node) holds either an international number or a SIP address (`sip:` or `sips:`,
+previous engine has its transfer tool or a flow `transfer` node) holds either a `+972` phone number in international form or a SIP address (`sip:` or `sips:`,
 form `sip:user@host[:port]`, for example `sip:reception@pbx.example.com`; at most 256
 characters, user part required, no password and no `?headers`). On a call that arrived over
 a username-and-password trunk (`auth_mode: "credentials"`), a SIP address asks the caller's
@@ -4412,7 +4417,18 @@ is only in the customer's Telnyx portal (call debugging).
 
 List calls with optional filters and pagination.
 
-**Scopes:** `calls:read`
+**Scopes:** `calls:read`, or `calls:metrics` (see below)
+
+**Metrics-only reads (`calls:metrics`).** For a reporting key that should count, time and cost
+calls without seeing who was on them. A key holding `calls:metrics` and not `calls:read` reads
+`GET /calls`, `GET /calls/:id` and `GET /calls/export` with ids, agent, direction, status,
+source, moments, `duration_seconds`, cost, disposition, `ended_by`, `failure` and `analysis`;
+`from`, `to`, `metadata` and `transfer_target` are `null`, `lead` is `{id}`, the transcript,
+summary, recording, `extracted_data`, events, timeline, tool calls and execution history are
+left out, and each call carries `personal_data_withheld: true`. In the export the From, To,
+Lead name, Summary and Carrier call ID cells are empty and there are no Extracted columns.
+Filtering by `caller`, `callee`, `search` or `lead_id`, a recording, or the execution history
+is `403 INSUFFICIENT_SCOPE`. A key that also holds `calls:read` reads calls whole.
 
 **Query params:**
 
@@ -4592,7 +4608,7 @@ rules (a lead's name is searched only for a key with `leads:read`). A file answe
 `updated_since` would carry the whole `from`/`to` window while reading as everything that
 changed. This is the dashboard's own **Export CSV**, addressable.
 
-**Scopes:** `calls:read`
+**Scopes:** `calls:read`, or `calls:metrics` (personal columns empty — see **GET /calls**)
 
 **Columns, in this fixed order:** `Started` (ISO 8601, `+00:00`), `Agent` (empty when the
 call has no agent — match on empty, not on a translated word), `A/B`, `Direction`,
@@ -4661,7 +4677,7 @@ curl -L "https://api.goyappr.com/calls/export?agent_id=$AGENT_ID&from=2026-09-01
 
 Get full details of a single call, including resolved lead and disposition objects.
 
-**Scopes:** `calls:read`
+**Scopes:** `calls:read`, or `calls:metrics` (the call without personal data — see **GET /calls**)
 
 **Query params:** the five execution-history ones (`execution_limit`, `execution_cursor`,
 `execution_phase`, `execution_kind`, `execution_status` — see **`execution`** below) and
@@ -4883,7 +4899,7 @@ sees just the `null`, so re-read the call when a `null` date matters.
 
 **`source`** — Where the call came from, the answer to "what did my own testing cost,
 versus the link I sent out." `test` is a rehearsal you started yourself — the agent's
-Test tab, or a test phone call from the dashboard. `shared_link` is a call placed through
+**Test** button, in the browser or by phone. `shared_link` is a call placed through
 a [shared link](#shared-links); those calls also carry **`shared_link_id`**, so spend can
 be attributed to the link you handed out. `api` is a browser session this API minted.
 `phone_inbound` and `phone_outbound` are the two real phone legs — a test call you dial
@@ -5151,12 +5167,12 @@ as soon as `analysis` reads `failed` or `skipped` with a `completed_at`: those s
 not run. Before that it reads `artifact_pending` (state `waiting`). Treat a reason you do
 not recognise as `skipped`.
 
-**Rehearsals and leads.** A browser rehearsal (the Test tab, or a
+**Rehearsals and leads.** A browser rehearsal (**Test → In the browser**, or a
 `POST /calls {"type":"web"}` session) has no caller number, so lead processing skips it: no
 lead is created or updated, no `lead.created` / `lead.updated` is sent and no `lead.ready`
 follow-up runs; the `lead` artifact in `execution.summary.artifacts` reads `skipped` with
 `reason_code: "web_call_no_phone"` (other skips: `transcript_too_short`, `no_phone_number`).
-The analysis still runs. Processed after all: a Test-tab call with a
+The analysis still runs. Processed after all: a dashboard browser test with a
 simulated phone number, and a session minted with `lead_id` (an `offer` session — a
 `call_request` one refuses `lead_id` with `422 WEB_LEAD_UNSUPPORTED`). A dashboard test phone
 call is processed like any call.
@@ -5438,6 +5454,7 @@ off, so `from` answers `400 INVALID_FROM_NUMBER`. See **Carrier Accounts** above
 **Phone validation (enforced at API and DB layers):**
 - Both numbers must match `^\+[1-9][0-9]{7,14}$` — leading `+`, 8–15 digits, no spaces or dashes.
 - Israeli numbers (`+972…`) must be exactly 12 or 13 characters total (`+972` followed by an 8-digit landline or 9-digit mobile). Anything longer or shorter is rejected.
+- **Yappr places calls only to Israeli numbers (`+972`).** A `to` in any other country is `400 invalid_destination` ("Calls can only be placed to Israeli numbers (+972)."). The same rule covers test calls, campaign contacts and transfers to a phone number. The number you call *from* may be any active number of the workspace.
 - Malformed `to` → `400 invalid_destination` (the one code for a `to` that cannot be dialled). Malformed `from` → `400 INVALID_FROM_NUMBER`. Bad numbers never reach the carrier and never create a `call_log` row.
 - On a workflow agent, a well-formed `to` that still cannot be reached is `400 invalid_destination`, checked before the request is accepted: an Israeli number with a leading `0` after the country code, an Israeli mobile, non-geographic or landline number with the wrong number of digits, a mobile prefix no longer in service, or a service number such as 1-800 that cannot be dialled at all. Nothing is placed or charged, and the same number fails identically on every retry.
 - `from` may be a `phone_system` number (an extension that calls out through the customer's phone system). Before anything is reserved such a call can be refused with `422`: `PHONE_SYSTEM_OUTBOUND_OFF` (switched off on the endpoint), `PHONE_SYSTEM_OUTBOUND_PAUSED` (the phone system refused the last calls; PATCH the endpoint `{"register": {"outbound": {"enabled": true}}}` once fixed), `PHONE_SYSTEM_NOT_CONNECTED` (endpoint off or not registered), `DESTINATION_OUTSIDE_PHONE_SYSTEM_COUNTRY` (non-Israeli `to` in `national` dial format). All the extension's lines busy → `202 queued`. A call the phone system refuses before it rings fails with `failure.code` `phone_system_refused` (the lead is not blocked).
@@ -6041,7 +6058,7 @@ Disposition labels are the outcomes a call is sorted into (e.g. "Interested", "A
 
 **The label is the matching rule.** A disposition has no description, prompt or criteria field. After each call the post-call model reads the transcript and copies exactly one label out of this list, so the words you choose are all it has to go on — "Booked a viewing" earns the right calls where "Outcome A" is a guess. Create the labels first, then the calls classify themselves.
 
-Dispositions marked `is_protected: true` cannot be deleted — read the flag from `GET /dispositions` rather than assuming which they are: an older workspace was seeded with six protected (`Voicemail`, `Do Not Call`, `Transferred to a Person`, `Unclassified`, `No Answer`, `Failed`), a newer one with all ten defaults. They *can* be renamed, and the platform finds four of them **by name** when it sets them without asking the model — `No Answer` and `Failed` when a call never connected, `Voicemail` when nobody really spoke, `Unclassified` when the analysis itself failed — so renaming one of those four stops that classification from happening at all.
+Dispositions marked `is_protected: true` cannot be deleted — read the flag from `GET /dispositions` rather than assuming which they are. A workspace is seeded with twelve outcomes: six protected (`No Answer`, `Failed`, `Voicemail`, `Unclassified`, `Transferred to a Person`, `Do Not Call`) and six it may delete (`Interested`, `Not Interested`, `Callback Requested`, `Appointment Set`, `Issue Resolved`, `Wrong Number`). They *can* be renamed, and the platform finds four of them **by name** when it sets them without asking the model — `No Answer` and `Failed` when a call never connected, `Voicemail` when nobody really spoke, `Unclassified` when the analysis itself failed — so renaming one of those four stops that classification from happening at all.
 
 ### GET /dispositions
 
@@ -6723,7 +6740,11 @@ What happens to `phone_numbers`:
   "already_enrolled": 3,
   "leads_created": 380,
   "leads_matched": 35,
-  "invalid_phone": [ { "phone": "05012" }, { "lead_id": "uuid", "phone": "n/a" } ],
+  "duplicates_in_request": 0,
+  "invalid_phone": [
+    { "row": 1, "phone": "05012", "reason": "impossible_number" },
+    { "row": 2, "phone": "+14155550123", "reason": "country_not_allowed", "error": "Calls can only be placed to Israeli numbers (+972)." }
+  ],
   "on_do_not_call": ["+972501234567"],
   "not_found": ["uuid"],
   "invalid_email": [ { "row": 2, "phone": "+972501234567", "name": "string", "email": "not-an-address", "reason": "invalid_email" } ],
@@ -6737,7 +6758,8 @@ What happens to `phone_numbers`:
 - `already_enrolled` — re-enrolling the same contact is idempotent, not an error, so a sync script can be written naively
 - `on_do_not_call` — filtered out at enroll time and reported up front; the dispatcher re-checks at dial time regardless
 - `not_found` — ids in `lead_ids` that are not leads of this workspace
-- `invalid_phone` — unparseable numbers, and existing leads whose stored number cannot be canonicalized
+- `invalid_phone` — rows skipped before any lead is created, each `{row, phone, reason}` (`row` from 1; `lead_id` for a `lead_ids` row, `name` when given): `reason` is `missing_phone`, `not_a_number`, `impossible_number`, `country_not_allowed` (outside Israel — campaigns call only `+972` numbers; `error` says so) or `lead_not_created`
+- `duplicates_in_request` — entries whose number an earlier entry of the same request already carried; one contact, reported in `results` as `already_enrolled`
 - `invalid_email` — `phone_numbers` entries whose `email` is not an address (`row` from 1, `phone` and `email` as sent, `name` when given, `reason: "invalid_email"`): only the email is dropped — the contact is still enrolled (and in `results`); a new lead is created without an email, a lead you already have is left as it was
 - `total_leads` is present whenever a number reached the enrolment step
 
@@ -7090,8 +7112,8 @@ are resource types (`calls:read`, `leads:manage`, …). A key issued without `ag
 reaches the whole workspace, as every key always has; a key issued with them reaches only
 those agents — see **Limit a key to some agents** below.
 
-**Dashboard presets.** **Standard** = agents and tools read + create + update, calls read +
-create — no `leads:read`, so a Standard key reads a call's `lead` as `{id}` alone and its
+**Dashboard presets.** **Standard** = agents and tools read + create + update, calls read
+(`calls:metrics` with it) + create — no `leads:read`, so a Standard key reads a call's `lead` as `{id}` alone and its
 `GET /calls?search=` matches no lead names (add **Read** under **Leads** with **Edit scopes**
 when an integration needs the contact). **Read-only** = the reads of agents, tools, `phone_numbers:search`, calls,
 dispositions, leads, lead tags, campaigns, flows, agent eval, integrations,
@@ -7471,6 +7493,8 @@ are on: the `timezone` as you sent it, or the workspace's.
   card-statement line by the row's `date` and `total_charged_cents`. No payment processor
   id is ever returned.
 - A `gift` row's `description` is always "Credits from Yappr".
+- A new account's first workspace gets a one-time US$5 (500 credits) `gift` row once its phone
+  number is verified. Once per person: a workspace you were invited to adds none.
 
 **One row — `GET /billing/transactions/{id}`** (`billing:read`; a key limited to some
 agents is `403 API_KEY_AGENT_SCOPED`): the row by the `id` a list row carries, in the list's
@@ -7956,7 +7980,7 @@ event (`lead.created`, `lead.updated`), which can belong to no call and then has
 legacy webhook tool's test at once, a workflow tool's **real** test (`"policy":
 "allowlist"`, `"allowed_binding_ids": ["test_tool"]`, an `http` tool) once its request
 settles — **or** anything sent on a call the dashboard opened to rehearse an agent (its
-Test tab or a test dial). A mock test sends nothing and writes no row, and neither does a connected-app
+**Test** button, in the browser or by phone). A mock test sends nothing and writes no row, and neither does a connected-app
 action, which is not a webhook. A tool test happens on no call, so its `call_id` is `null`
 and its `event` carries a `test:` prefix; a dashboard test call's rows carry that call's id
 and ordinary events — branch on `source`, not on the event's spelling.
@@ -8054,7 +8078,7 @@ which is never retried — or has not settled), `409 DELIVERY_ALREADY_RETRIED` (
 
 ---
 
-## Voice Catalog (30 voices)
+## Voice Catalog (30 standard voices, 8 expressive)
 
 Use the friendly name in API calls (e.g. `"voice": "Maya"`). The platform resolves internally — never use raw voice IDs.
 
@@ -8076,16 +8100,51 @@ Yonatan, David, Gil, Adam, Amir, Omer, Tom, Benny, Nir, Natan, Yosef, Ariel, Roi
 | Sales / outbound | Yael, Anat | Gil, Nir |
 | Medical / professional | Avigail, Tamar | Yosef, Shlomo |
 
-**Default:** `Michal` when use case is unclear.
+**Default:** `Michal` when use case is unclear. Every voice speaks every call language.
+
+**Expressive voices (8, the `gpt-live` model):** `Keren` (female), `Eitan` (male), `Hila`
+(female), `Ido` (male), `Boaz` (male), `Tali` (female), `Erez` (male), `Efrat` (female). They
+run their own turn-taking, so `temperature` and `vad_*` are refused on them.
+
+---
+
+## Voice Models
+
+An agent's `model` is `gemini-3.1-flash-live`, `gemini-3.8-live`, `gpt-live`, or `null` for
+automatic (Yappr picks the Gemini model from the agent's `language`); `resolved_model`
+(read-only) is what its calls run on. The two Gemini models share the 30 standard voices;
+`gpt-live` speaks with the 8 expressive ones. `GET /billing/rates` lists the price per minute.
+
+| You send | What happens |
+|----------|--------------|
+| `model` between the two Gemini ids and `null` | The model changes, the voice stays |
+| `model` together with a `voice` of that model's family | Both change |
+| `model` alone that crosses families | `400 WORKFLOW_SETTINGS_MODEL_INVALID` listing the voices to choose from |
+| `voice` alone from the other family | The agent moves to that family |
+| `gpt-live` with `temperature` or `vad_*` | Refused |
+
+`POST /agents` takes a Gemini id or `null` only: choose `gpt-live` with a follow-up `PATCH`
+naming one of its voices.
 
 ---
 
 ## Language Codes
 
-| Code | Language | Notes |
-|------|----------|-------|
-| `he` | Hebrew | Most common; system prompt and greeting should also be in Hebrew |
-| `en` | English | For English-language agents |
+`language` on an agent is one of these codes (default `he`). `he-IL` and `iw` are stored as
+`he`, `en-US` and `en-GB` as `en`; any other spelling is refused. Write the instructions and
+the opening line in the agent's language, or in English.
+
+| Code | Language | Code | Language |
+|------|----------|------|----------|
+| `he` | Hebrew | `nl` | Dutch |
+| `en` | English | `tr` | Turkish |
+| `ar` | Arabic | `pl` | Polish |
+| `ru` | Russian | `uk` | Ukrainian |
+| `fr` | French | `hi` | Hindi |
+| `es` | Spanish | `ja` | Japanese |
+| `de` | German | `ko` | Korean |
+| `it` | Italian | `zh` | Chinese (Mandarin) |
+| `pt` | Portuguese | `multi` | Multilingual: answers in the caller's language and switches with them |
 
 ---
 
@@ -8169,8 +8228,8 @@ member can reach in the dashboard has a public endpoint behind it.
 | GET /billing/details, PATCH /billing/details | `billing:manage` |
 | GET /call-windows | none — any authenticated key for the workspace |
 | PUT /call-windows | `call_windows:manage` |
-| GET /calls (list/get) | `calls:read` |
-| GET /calls/export | `calls:read` |
+| GET /calls (list/get) | `calls:read` or `calls:metrics` |
+| GET /calls/export | `calls:read` or `calls:metrics` |
 | POST /calls | `calls:create` |
 | GET /calls/:id/recording (the signed `recording_url`) | none — the link's signature |
 | POST /calls/:id/recording/revoke | `calls:create` |
@@ -8262,7 +8321,7 @@ real gap worth knowing before you reach for them:
   (`offer`, or `call_request` when the agent runs steps before it answers) and a
   `connection` block, which a page running `@goyappr/client` connects with; or
   `POST /shared-links` returns a page a person can open and talk to the agent from (the
-  dashboard's Test tab is the third way). Each produces a real, transcribed call: read it
+  dashboard's **Test → In the browser** is the third way). Each produces a real, transcribed call: read it
   with `GET /calls/{id}` for its analysis, follow-ups and execution. What a server can check
   with no browser at all: `POST /agents/:id/extraction/dry-run` (what the agent collects
   from a transcript you supply) and `POST /tools/{id}/test` (one tool, mock or real).
@@ -8546,7 +8605,7 @@ Create a persona.
 | `description` | string | no | One-line summary |
 | `identity_prompt` | string | yes | Second-person prompt ("You are…"). Keep under ~120 words. |
 | `behavior_traits` | object | no | Free-form JSON. Common keys: `patience`, `verbosity`, `cooperation`, `interruption_tendency`, `goal`, `accent`. |
-| `language` | "he" \| "en" | no (default "en") | Match the agent under test |
+| `language` | call language code | no (default "en") | Any code in **Language Codes** except `multi`; match the agent under test |
 | `voice_config` | object | no | Forward-compat for v2 voice loopback. Ignored in text mode. |
 
 **Returns:** `201` — full `EvalPersona` object.

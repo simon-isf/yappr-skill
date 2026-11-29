@@ -289,7 +289,8 @@ Returns `true` on success.
 
 ### Pre-fetch slots before call, inject as context
 ```typescript
-// Run this in the Yappr pre-call webhook or on-demand tool handler
+// Run this where you place the call (pass the slots in `variables`),
+// or behind an HTTP tool used before or during the call
 
 const COMPANY = Deno.env.get("SIMPLYBOOK_COMPANY")!;
 const API_KEY = Deno.env.get("SIMPLYBOOK_API_KEY")!;

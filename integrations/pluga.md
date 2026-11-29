@@ -222,11 +222,14 @@ Deno.serve(async (req) => {
   );
 
   // Enqueue outbound call
+  // Columns of templates/migrations/001_call_queue.sql; dispatch-calls.ts places the call
   await supabase.from("call_queue").insert({
-    phone: payload.phone,
-    contact_name: payload.contact_name,
-    agent_id: Deno.env.get("DEFAULT_AGENT_ID"),
-    metadata: { source: "pluga", product_interest: payload.product_interest },
+    phone_number: payload.phone, // E.164, an Israeli (+972) number
+    lead_name: payload.contact_name,
+    agent_id: Deno.env.get("DEFAULT_AGENT_ID")!,
+    from_number: Deno.env.get("DEFAULT_FROM_NUMBER")!,
+    campaign: "pluga",
+    lead_data: { product_interest: payload.product_interest },
   });
 
   return new Response(JSON.stringify({ queued: true }), {

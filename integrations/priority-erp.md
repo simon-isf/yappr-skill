@@ -1,270 +1,152 @@
 # Priority Software ERP/CRM
 
-> **Use in Yappr context**: When an inbound call comes in, look up the caller in Priority CUSTOMERS or PHONEBOOK to personalize the conversation; after a qualifying call, create a new LEADS record or add a service note to an existing customer.
+> **Use in Yappr context**: When an inbound call comes in, look up the caller in Priority CUSTOMERS, PHONEBOOK or LEADS to personalize the conversation; after a qualifying call, create a LEADS record or add a note to the existing record. Checked on 29 November 2026 against Priority's [REST API documentation](https://prioritysoftware.github.io/restapi/) and, for form and field names, the metadata of the public demo company it links to.
 
 ## Authentication
 
-Priority REST API supports three auth methods. **Basic Auth** is the most common for server-to-server integrations:
+Three methods ([guide](https://prioritysoftware.github.io/restapi/authenticate/)):
 
-- Encode `username:password` as Base64
-- Pass as `Authorization: Basic {base64}` header
-- The user must have API access enabled in Priority by a system administrator
+1. **Personal Access Token (recommended for server-to-server)**, version 19.1 and later: the administrator defines it in the **REST Interface Access Tokens** form. It is sent as **Basic** auth, not Bearer: the token is the user name and the password is the literal text `PAT`.
+   `Authorization: Basic base64("{token}:PAT")`
+2. **Basic auth**: the user name is the **API User Name** field in the Personnel File form (not the user's normal login name). Not available while External ID access is enabled.
+3. **OAuth2** (`Authorization: Bearer`): needs the External ID module; meant for apps where a person signs in.
 
-**Personal Access Token (PAT)** is available in Priority 22.0+ and is preferred for production:
-- Generate in Priority: User menu → API Tokens
-- Pass as `Authorization: Bearer {token}`
+Per-application licences also need the `X-App-Id` and `X-App-Key` headers.
 
-**Application auth** requires additional headers for licensed ISV integrations:
-```
-X-App-Id: {app_id}
-X-App-Key: {app_key}
-```
-
-Your Priority **server address** and **company/database name** are provided by your Priority system administrator. The service root varies per installation.
+From version 26.1, 3 failed logins within 10 minutes lock the account for 30 minutes (HTTP `429`, even with the right credentials). Do not retry a failed login in a loop.
 
 ## Base URL
 
-Priority uses an OData service root URL. The format is:
+The OData service root differs per installation. The administrator can output it with the **Send Program Activation Link** program.
 
 ```
-https://{your-priority-server}/odata/Priority/{tabula.ini}/{company}
+https://{server}/odata/Priority/{tabula.ini}/{company}
 ```
 
-**Example (Priority cloud / demo environment):**
-```
-https://www.eshbelsaas.com/ui/odata/Priority/tabula.ini/demo
-```
+- Priority's public demo: `https://t.eu.priority-connect.online/odata/Priority/tabbtd38.ini/usdemo` (credentials are on the documentation's first page).
+- A language code may follow the ini file (`tabula.ini,3` is American English); it mainly sets the language of error messages.
+- The administrator must open each top-level form to the API in the **Limited Access/API Forms** form.
+- Form and field names are case-sensitive, usually uppercase.
 
-**Self-hosted example:**
-```
-https://priority.yourcompany.co.il/odata/Priority/tabula.ini/MAIN
-```
+## Phone and lead fields
 
-Replace `tabula.ini` with your actual INI file name, and `demo`/`MAIN` with your company database name. Ask your Priority administrator for the exact values.
+| Form | Key | Phone fields | Other fields |
+|---|---|---|---|
+| `CUSTOMERS` | `CUSTNAME` | `PHONE` | `CUSTDES`, `EMAIL`, `ADDRESS`, `STATEA` (city), `STATDES` |
+| `PHONEBOOK` (contacts) | `FIRMA`, `NAMEA` | `PHONENUM` (main), `CELLPHONE`, `OFFICEPHONE`, `HOMEPHONE` | `NAME`, `FIRM`, `CUSTNAME`, `EMAIL` |
+| `LEADS` | `FIRMA`, `NAMEA` | `PHONENUM` (main), `CELLPHONE`, `OFFICEPHONE`, `HOMEPHONE` | `NAME`, `FIRM`, `EMAIL`, `STATDES` (status), `OWNERLOGIN`, `LEADSOURCENAME` |
+
+In `PHONEBOOK` and `LEADS`, the field called `PHONE` is a read-only internal number, **not** a phone number.
+
+Installations differ (customizations, mandatory fields). Check yours with `GET /GetMetadataFor(entity='LEADS')`.
 
 ## Key Endpoints
 
-### Find Customer by Phone
-**GET /PHONEBOOK?$filter=PHONE eq '{phone}'&$select=CUSTNAME,NAME,PHONE,EMAIL**
-
-**Headers:**
+### Find a customer by phone
 ```
-Authorization: Basic {base64(user:pass)}
-Accept: application/json
+GET {root}/CUSTOMERS?$filter=contains(PHONE,'50-1234567')&$select=CUSTNAME,CUSTDES,PHONE,EMAIL&$top=5
 ```
-
-**Request:**
-```
-GET /odata/Priority/tabula.ini/MAIN/PHONEBOOK?$filter=PHONE eq '0501234567'&$select=CUSTNAME,NAME,PHONE,EMAIL&$top=1
-```
-
-**Response:**
 ```json
 {
   "value": [
-    {
-      "CUSTNAME": "1011",
-      "NAME": "דוד כהן",
-      "PHONE": "0501234567",
-      "EMAIL": "david@example.com"
-    }
+    { "CUSTNAME": "1011", "CUSTDES": "דוד כהן בע\"מ", "PHONE": "050-1234567", "EMAIL": "david@example.com" }
   ]
 }
 ```
+`value` is empty when nothing matches.
 
-`CUSTNAME` is the customer account code used to link to the `CUSTOMERS` table. Returns empty `value: []` if not found.
-
----
-
-### Get Customer by Account Code
-**GET /CUSTOMERS('{custname}')**
-
-**Request:**
+### Find a contact or lead by phone
 ```
-GET /odata/Priority/tabula.ini/MAIN/CUSTOMERS('1011')
+GET {root}/PHONEBOOK?$filter=contains(CELLPHONE,'50-1234567') or contains(PHONENUM,'50-1234567')&$select=NAME,FIRM,CUSTNAME,PHONENUM,CELLPHONE
+GET {root}/LEADS?$filter=contains(CELLPHONE,'50-1234567') or contains(PHONENUM,'50-1234567')&$select=FIRMA,NAMEA,NAME,FIRM,STATDES
+```
+A contact's `CUSTNAME` links it to `CUSTOMERS`.
+
+### Get a customer by account code
+```
+GET {root}/CUSTOMERS('1011')
 ```
 
-**Response:**
+### Create a lead
+`POST {root}/LEADS`. The metadata marks `NAME`, `FIRM`, `CURDATE`, `STATDES` and `OWNERLOGIN` as mandatory.
+
 ```json
 {
-  "CUSTNAME": "1011",
-  "CUSTDES": "דוד כהן בע\"מ",
-  "PHONE": "0501234567",
-  "EMAIL": "david@example.com",
-  "ADDRESS": "רחוב הרצל 10",
-  "CITY": "תל אביב",
-  "BALANCE": 1500.00,
-  "WTAX": "N"
+  "NAME": "דוד כהן",
+  "FIRM": "דוד כהן",
+  "CURDATE": "2026-11-29T00:00:00Z",
+  "STATDES": "{a lead status}",
+  "OWNERLOGIN": "{a Priority user}",
+  "CELLPHONE": "050-1234567",
+  "EMAIL": "david@example.com"
 }
 ```
+`STATDES` must be a status the installation defines: ask the administrator, or read it from existing leads (`$select=STATDES`). The status list is the `LEADSTATS` form, which is not necessarily open to the API (the public demo answers `400`).
 
----
+### Address one lead
+The key has two parts. Double any single quote inside a value (`''`).
+```
+LEADS(FIRMA='דוד כהן',NAMEA='דוד כהן')
+```
 
-### Search Leads by Phone
-**GET /LEADS?$filter=contains(CELLPHONE, '0501234567')&$select=LEADNUM,LEADDES,CELLPHONE,EMAIL,STATUSDES**
-
-**Response:**
+### Update a lead's status
+`PATCH {root}/LEADS(FIRMA='...',NAMEA='...')`
 ```json
-{
-  "value": [
-    {
-      "LEADNUM": 4215,
-      "LEADDES": "דוד כהן",
-      "CELLPHONE": "0501234567",
-      "EMAIL": "david@example.com",
-      "STATUSDES": "ליד חדש"
-    }
-  ]
-}
+{ "STATDES": "{a lead status}" }
 ```
 
----
-
-### Create a Lead
-**POST /LEADS**
-
-**Headers:**
-```
-Authorization: Basic {base64(user:pass)}
-Content-Type: application/json
-```
-
-**Request:**
+### Add a call note
+`PATCH {root}/LEADS(FIRMA='...',NAMEA='...')/INTERNALDIALOGTEXT_SUBFORM`, or the same subform under `CUSTOMERS('1011')`.
 ```json
-{
-  "LEADDES": "דוד כהן",
-  "CELLPHONE": "0501234567",
-  "EMAIL": "david@example.com",
-  "DETAILS": "התקשר דרך מערכת Yappr. מעוניין במוצר X. שיחה הוקלטה.",
-  "LEADSTATUS": "10"
-}
+{ "TEXT": "<p dir=\"rtl\">הלקוח מבקש הצעת מחיר</p>", "APPEND": true, "SIGNATURE": false }
 ```
+`TEXT` is HTML, so escape the call text and set the direction for Hebrew. `APPEND: false` replaces the existing text. For a dated task instead of free text, see `CUSTNOTES_SUBFORM` (customers) and `GENCUSTNOTES_SUBFORM` (leads) in the metadata.
 
-**Response:**
-```json
-{
-  "LEADNUM": 4301,
-  "LEADDES": "דוד כהן",
-  "CELLPHONE": "0501234567",
-  "LEADSTATUS": "10",
-  "STATUSDES": "ליד חדש"
-}
-```
+## Using it from a Yappr agent
 
-`LEADNUM` is the auto-generated lead ID. `LEADSTATUS` values are configured per company — query `GET /LEADSTATUS` to see available statuses.
+1. Run an endpoint (your server, Make, n8n or Zapier) that holds the Priority credentials. Never put them in the agent.
+2. During the call: add it as a webhook tool. The request carries your inputs plus the call under `call` (`call.caller_number`). A mid-call request is sent once; dedupe on `call.call_id`.
+3. After the call: add an `analysis.ready` follow-up and read `call.analysis.extracted_data` and `call.disposition.label`.
 
----
-
-### Add Activity / Note to a Lead
-**POST /LEADS({leadnum})/LEADACTIVITIES_SUBFORM**
-
-**Request:**
-```json
-{
-  "ACTDES": "שיחת טלפון יוצאת — Yappr AI",
-  "DETAILS": "לקוח מעוניין בהצעת מחיר. מבקש לדבר עם נציג עד יום חמישי.",
-  "ACTTYPE": "T"
-}
-```
-
-`ACTTYPE: "T"` = Phone call. Other common types: `"M"` = Meeting, `"L"` = Letter/Email.
-
-**Response:** The created activity record.
-
----
-
-### Update Lead Status
-**PATCH /LEADS({leadnum})**
-
-**Request:**
-```json
-{
-  "LEADSTATUS": "20"
-}
-```
-
-Use OData key syntax: `LEADS(4301)` — integer, no quotes.
-
----
-
-## Common Patterns
-
-### Lookup caller and create lead if not found
 ```typescript
-// Deno edge function snippet
+import { PriorityErpClient } from "../_shared/integrations/priority-erp.ts";
 
-const PRIORITY_BASE = Deno.env.get("PRIORITY_BASE_URL")!;
-// e.g. "https://priority.yourcompany.co.il/odata/Priority/tabula.ini/MAIN"
-
-const auth = "Basic " + btoa(
-  `${Deno.env.get("PRIORITY_USER")}:${Deno.env.get("PRIORITY_PASS")}`
+const priority = new PriorityErpClient(
+  Deno.env.get("PRIORITY_BASE_URL")!, // the service root
+  { token: Deno.env.get("PRIORITY_TOKEN")! },
 );
 
-const headers = {
-  Authorization: auth,
-  Accept: "application/json",
-  "Content-Type": "application/json",
-};
+export async function logCall(phone: string, name: string, summary: string) {
+  const [customer] = (await priority.findCustomersByPhone(phone)).value;
+  const custname = customer?.CUSTNAME ??
+    (await priority.findContactsByPhone(phone)).value.find((c) => c.CUSTNAME)?.CUSTNAME;
 
-export async function findOrCreateLead(callerPhone: string, callerName: string, callSummary: string) {
-  const phone = callerPhone.replace("+972", "0"); // normalize to local format
-
-  // 1. Search PHONEBOOK for existing customer
-  const pbRes = await fetch(
-    `${PRIORITY_BASE}/PHONEBOOK?$filter=PHONE eq '${phone}'&$select=CUSTNAME,NAME&$top=1`,
-    { headers }
-  );
-  const pb = await pbRes.json();
-
-  if (pb.value?.length > 0) {
-    const custname = pb.value[0].CUSTNAME;
-    // Customer exists — log an activity on their account
-    await fetch(`${PRIORITY_BASE}/CUSTOMERS('${custname}')/CUSTACTIV_SUBFORM`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        ACTDES: "שיחת Yappr",
-        DETAILS: callSummary,
-        ACTTYPE: "T",
-      }),
-    });
-    return { type: "existing_customer", custname };
+  if (custname) {
+    await priority.addCustomerNote(custname, summary);
+    return { type: "customer", custname };
   }
 
-  // 2. No customer found — check LEADS
-  const leadsRes = await fetch(
-    `${PRIORITY_BASE}/LEADS?$filter=contains(CELLPHONE,'${phone}')&$select=LEADNUM&$top=1`,
-    { headers }
-  );
-  const leads = await leadsRes.json();
-
-  if (leads.value?.length > 0) {
-    return { type: "existing_lead", leadnum: leads.value[0].LEADNUM };
-  }
-
-  // 3. Create new lead
-  const createRes = await fetch(`${PRIORITY_BASE}/LEADS`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      LEADDES: callerName,
-      CELLPHONE: phone,
-      DETAILS: callSummary,
-      LEADSTATUS: "10", // "New Lead" — verify status code with your admin
-    }),
+  const [existing] = (await priority.findLeadsByPhone(phone)).value;
+  const lead = existing ?? await priority.createLead({
+    NAME: name.slice(0, 37),
+    FIRM: name.slice(0, 48),
+    CELLPHONE: phone,
+    STATDES: Deno.env.get("PRIORITY_LEAD_STATUS")!,
+    OWNERLOGIN: Deno.env.get("PRIORITY_LEAD_OWNER")!,
   });
-  const newLead = await createRes.json();
-  return { type: "new_lead", leadnum: newLead.LEADNUM };
+  const key = { FIRMA: lead.FIRMA ?? lead.FIRM, NAMEA: lead.NAMEA ?? lead.NAME };
+  await priority.addLeadNote(key, summary);
+  return { type: existing ? "existing_lead" : "new_lead", ...key };
 }
 ```
 
 ## Gotchas & Rate Limits
 
-- **Service root URL**: There is no single universal URL. Each customer has a different server address, INI file, and company name. Always store these as environment variables and document them at setup time.
-- **Phone format**: Priority stores phones in various formats (local, E.164, with/without dashes). Use `contains()` for searching instead of `eq` if exact matches fail: `$filter=contains(PHONE,'501234567')`.
-- **OData key syntax**: String keys use single quotes — `CUSTOMERS('1011')`. Integer keys use no quotes — `LEADS(4301)`. Mixing these causes `400 Bad Request`.
-- **`$top` default**: Priority caps responses at 2,000 records by default (v25.1+). Use `$top` and `$skip` for pagination.
-- **LEADSTATUS codes**: These are company-configurable. Fetch `GET /LEADSTATUS` to get valid codes for the specific Priority installation before hardcoding.
-- **Subforms**: Related records (activities, addresses, contacts) are accessed via subform endpoints: `/LEADS({id})/LEADACTIVITIES_SUBFORM`. These are not documented in a single list — consult the Priority SDK PDF or ask the administrator.
-- **Rate limits**: Not publicly documented. Priority is self-hosted or on private cloud; limits depend on the server configuration. Safe default: <10 concurrent requests.
-- **Hebrew in $filter**: URL-encode Hebrew characters in OData `$filter` strings when used in GET query parameters.
+- **Phone format**: phone fields are free text (up to 20 characters), and `eq` needs the exact stored text. Search with `contains()` and try the variants with and without dashes (the client does). Confirm the match before acting on it.
+- **Permissions**: the documentation states that REST requests are currently not subject to the data privilege restrictions the same user has in the Priority interface. Return to the caller only what is needed.
+- **Field lengths**: `NAME` 37 and `FIRM` 48 characters on a lead.
+- **Filters**: `contains`, `startswith` and `endswith` work; `substringof` returns `400`. In URLs, encode Hebrew, and write the `+` of a date offset as `%2B`.
+- **Keys**: string keys take single quotes (`CUSTOMERS('1011')`); composite keys are comma-separated.
+- **Paging**: results are capped by the `MAXAPILINES` constant (default 2,000) from version 25.1, `MAXFORMLINES` before. Use `$top` and `$skip`.
+- **Rate limits (Priority Cloud fair use)**: 100 calls per minute per tenant, at most 15 requests queued (10 running), requests over 3 minutes dropped; throttled requests get `429`. The same page also lists 5,000 requests per 300 seconds, so plan for the lower figure. Self-hosted limits depend on the server.
+- **Transactions**: writes through the API count against the licence's monthly transaction packages.

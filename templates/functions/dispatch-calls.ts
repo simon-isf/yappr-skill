@@ -80,6 +80,8 @@ Deno.serve(async (_req: Request) => {
         headers: {
           "Authorization": `Bearer ${yapprApiKey}`,
           "Content-Type": "application/json",
+          // Same row and attempt, same key: a retry after a lost answer never dials twice
+          "Idempotency-Key": `queue-${row.id}-${row.attempts + 1}`,
         },
         body: JSON.stringify({
           agent_id: row.agent_id,
@@ -93,8 +95,8 @@ Deno.serve(async (_req: Request) => {
           },
           variables: {
             ...variables,
-            // Built-in: CallerPhone, CurrentDate, CurrentDateTime, CallDirection
-            // are injected automatically by Yappr — no need to pass them
+            // Built-in: CallerPhone, CurrentDate, CurrentTime, CurrentDateTime,
+            // CallDirection and Timezone are filled in by Yappr
           },
         }),
       });
@@ -117,6 +119,14 @@ Deno.serve(async (_req: Request) => {
 
         dispatched++;
         results.push({ id: row.id, yappr_request_id: yapprData.request_id ?? null, status: "ok" });
+      } else if (yapprData.code === "WORKFLOW_IDEMPOTENCY_CONFLICT") {
+        // This attempt was already accepted with different pre-fetched values:
+        // leave it dispatched and let the follow-up settle the row.
+        await supabase
+          .from("call_queue")
+          .update({ attempts: row.attempts + 1 })
+          .eq("id", row.id);
+        results.push({ id: row.id, status: "already_accepted" });
       } else if (yapprRes.status === 429 || yapprRes.status === 503) {
         // Rate limited or server at capacity — reschedule in 5 minutes
         await supabase

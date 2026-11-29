@@ -213,15 +213,18 @@ const order = await req.json();
 if (parseFloat(order.total_price) >= 200 && order.customer?.phone) {
   await fetch("https://api.goyappr.com/calls", {
     method: "POST",
-    headers: { Authorization: `Bearer ${YAPPR_API_KEY}`, "Content-Type": "application/json" },
+    headers: {
+      Authorization: `Bearer ${YAPPR_API_KEY}`,
+      "Content-Type": "application/json",
+      "Idempotency-Key": `shopify-order-${order.id}`,
+    },
     body: JSON.stringify({
-      to: order.customer.phone,
-      agentId: POST_PURCHASE_AGENT_ID,
-      metadata: {
-        orderId: order.id,
-        customerName: order.customer.first_name,
-        orderTotal: order.total_price,
-      },
+      agent_id: POST_PURCHASE_AGENT_ID,
+      to: order.customer.phone, // E.164, an Israeli (+972) number
+      from: YAPPR_FROM_NUMBER,
+      // `variables` reach the agent's {{placeholders}}; `metadata` is for your own tracking
+      variables: { CustomerName: order.customer.first_name ?? "" },
+      metadata: { orderId: order.id, orderTotal: order.total_price },
     }),
   });
 }

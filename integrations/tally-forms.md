@@ -151,16 +151,20 @@ export default async function handler(req: Request) {
       headers: {
         Authorization: `Bearer ${Deno.env.get("YAPPR_API_KEY")}`,
         "Content-Type": "application/json",
+        "Idempotency-Key": `tally-${payload.data.responseId}`,
       },
       body: JSON.stringify({
-        to: phone,
-        agentId: Deno.env.get("AGENT_ID"),
+        agent_id: Deno.env.get("AGENT_ID"),
+        to: phone, // an Israeli (+972) number
+        from: Deno.env.get("YAPPR_FROM_NUMBER"),
+        variables: { LeadName: name ?? "" },
         metadata: { source: "tally-form", name, email, plan },
       }),
     }
   ).then(r => r.json());
 
-  return new Response(JSON.stringify({ callId: callRes.id }), { status: 200 });
+  // A workflow agent answers 202 with no call yet: follow it with GET /call-requests/{request_id}
+  return new Response(JSON.stringify({ requestId: callRes.request_id }), { status: 200 });
 }
 ```
 

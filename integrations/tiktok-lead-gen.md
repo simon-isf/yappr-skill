@@ -264,16 +264,20 @@ Deno.serve(async (req) => {
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
   );
 
+  // Columns of templates/migrations/001_call_queue.sql; dispatch-calls.ts places the call
   const { error } = await supabase.from("call_queue").insert({
-    phone,
-    email: fields["EMAIL"],
-    full_name: fields["FULL_NAME"],
-    source: "tiktok_lead_gen",
-    source_campaign_id: String(campaign_id),
-    source_ad_id: String(ad_id),
-    source_lead_id: task_id,
-    priority: "high",
-    submitted_at: new Date(lead.create_time * 1000).toISOString(),
+    phone_number: phone,
+    lead_name: fields["FULL_NAME"],
+    lead_email: fields["EMAIL"],
+    agent_id: Deno.env.get("DEFAULT_AGENT_ID")!,
+    from_number: Deno.env.get("DEFAULT_FROM_NUMBER")!,
+    campaign: "tiktok_lead_gen",
+    lead_data: {
+      source_campaign_id: String(campaign_id),
+      source_ad_id: String(ad_id),
+      source_lead_id: task_id,
+      submitted_at: new Date(lead.create_time * 1000).toISOString(),
+    },
   });
 
   if (error) {

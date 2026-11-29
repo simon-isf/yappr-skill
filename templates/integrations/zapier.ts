@@ -7,7 +7,9 @@
 
 export interface YapprCallTranscriptTurn {
   role: "agent" | "user";
-  content: string;
+  text: string;
+  start?: number; // ms from the start of the recording
+  end?: number;
 }
 
 // The call package an After-trigger follow-up (analysis.ready) posts under `call`.
@@ -23,7 +25,7 @@ export interface YapprCallPackage {
   duration_seconds?: number;
   disposition?: { id: string; label: string };
   analysis?: { summary?: string; extracted_data?: Record<string, unknown> };
-  transcript?: unknown;
+  transcript?: YapprCallTranscriptTurn[];
   call_metadata?: Record<string, unknown>;
   call_variables?: Record<string, unknown>;
 }

@@ -1,90 +1,95 @@
-// cardcom.ts — Yappr Agent Builder integration client
+// cardcom.ts — Yappr Agent Builder integration client (Cardcom API v11)
 // Reference doc: ../../integrations/cardcom.md
+// Checked against https://secure.cardcom.solutions/swagger/v11/swagger.json on 29 November 2026.
 
 // ---------------------------------------------------------------------------
 // Request / Response interfaces
 // ---------------------------------------------------------------------------
 
-export interface CardcomInvoiceHead {
-  CustName: string;
-  Language?: string;
-  SendByEmail?: boolean;
+export type CardcomDocumentType =
+  | "Auto"
+  | "TaxInvoiceAndReceipt"
+  | "Receipt"
+  | "Quote"
+  | "Order"
+  | "TaxInvoice"
+  | "ProformaInvoice";
+
+export interface CardcomProduct {
+  Description: string;
+  UnitCost: number;
+  Quantity?: number;
+}
+
+export interface CardcomDocument {
+  Name: string;
   Email?: string;
+  IsSendByEmail?: boolean;
+  Mobile?: string;
+  DocumentTypeToCreate?: CardcomDocumentType;
+  Products?: CardcomProduct[];
 }
 
-export interface CardcomCreatePaymentLinkParams {
-  Sum: number;
-  CoinID?: number;
-  Language?: string;
-  MaxNumOfPayments?: number;
-  SuccessRedirectUrl?: string;
-  ErrorRedirectUrl?: string;
-  ReturnUrl?: string;
-  InvoiceHead?: CardcomInvoiceHead;
+export interface CardcomCreatePageParams {
+  Amount: number;
+  SuccessRedirectUrl: string;
+  FailedRedirectUrl: string;
+  WebHookUrl: string;
+  CancelRedirectUrl?: string;
+  Operation?: "ChargeOnly" | "ChargeAndCreateToken" | "CreateTokenOnly" | "SuspendedDeal" | "Do3DSAndSubmit";
+  ReturnValue?: string;
+  ProductName?: string;
+  /** 1 = ILS, 2 = USD */
+  ISOCoinId?: number;
+  Language?: "he" | "en" | "ru" | "sp";
+  AdvancedDefinition?: { MaxNumOfPayments?: number; MinNumOfPayments?: number };
+  Document?: CardcomDocument;
 }
 
-export interface CardcomCreatePaymentLinkResponse {
+export interface CardcomCreatePageResponse {
   ResponseCode: number;
   Description: string;
-  LowProfileCode: string;
+  LowProfileId: string;
   Url: string;
+  UrlToBit?: string;
+  UrlToPayPal?: string;
 }
 
-export interface CardcomChargeTokenParams {
-  CardToken: string;
-  Sum: number;
-  CoinID?: number;
+export interface CardcomDocumentInfo {
+  ResponseCode: number;
+  Description: string;
+  DocumentType: string;
+  DocumentNumber: number;
+  DocumentUrl?: string;
+}
+
+export interface CardcomPageResult {
+  ResponseCode: number;
+  Description: string;
+  LowProfileId: string;
+  TranzactionId?: number;
+  ReturnValue?: string;
+  TokenInfo?: { Token: string; TokenExDate: string };
+  TranzactionInfo?: Record<string, unknown>;
+  DocumentInfo?: CardcomDocumentInfo;
+}
+
+export interface CardcomTokenChargeParams {
+  Amount: number;
+  Token: string;
+  CardExpirationMMYY?: string;
+  /** A repeat of the same value is refused (error 608). */
+  ExternalUniqTranId: string;
   NumOfPayments?: number;
-  InvoiceHead?: CardcomInvoiceHead;
+  ISOCoinId?: number;
 }
 
-export interface CardcomChargeTokenResponse {
+export interface CardcomTransactionResponse {
   ResponseCode: number;
   Description: string;
-  TransactionId: number;
-  ApprovalNumber: string;
-}
-
-export interface CardcomTransactionStatusResponse {
-  ResponseCode: number;
-  Description: string;
-  TransactionId: number;
-  Sum: number;
-  CoinID: number;
-  Status: string;
-  Last4Digits: string;
-  CardToken: string;
-}
-
-export interface CardcomIpnPayload {
-  ResponseCode: string;
-  Description: string;
-  TransactionId: string;
-  LowProfileCode: string;
-  Sum: string;
-  CoinID: string;
-  CardToken: string;
-  Last4Digits: string;
-  ApprovalNumber: string;
-  CustName: string;
-  [key: string]: string;
-}
-
-// ---------------------------------------------------------------------------
-// IPN parser
-// ---------------------------------------------------------------------------
-
-/**
- * Parse a form-encoded IPN body sent by Cardcom to the ReturnUrl.
- * Cardcom sends application/x-www-form-urlencoded, not JSON.
- */
-export function parseCardcomIpn(formBody: string): CardcomIpnPayload {
-  const params = new URLSearchParams(formBody);
-  const payload: Record<string, string> = {};
-  for (const [key, value] of params.entries()) {
-    payload[key] = value;
-  }
-  return payload as CardcomIpnPayload;
+  TranzactionId: number;
+  ApprovalNumber?: string;
+  DocumentNumber?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -92,8 +97,8 @@ export function parseCardcomIpn(formBody: string): CardcomIpnPayload {
 // ---------------------------------------------------------------------------
 
 export class CardcomError extends Error {
-  constructor(public readonly status: number, message: string) {
-    super(`Cardcom ${status}: ${message}`);
+  constructor(public readonly status: number, public readonly responseCode: number, message: string) {
+    super(`Cardcom ${responseCode}: ${message}`);
     this.name = "CardcomError";
   }
 }
@@ -106,66 +111,62 @@ export class CardcomClient {
   readonly baseUrl = "https://secure.cardcom.solutions/api/v11";
 
   constructor(
-    private readonly terminalNumber: string,
-    private readonly userName: string,
+    private readonly terminalNumber: number,
+    private readonly apiName: string,
     private readonly fetchFn: typeof fetch = globalThis.fetch,
+    /** Needed for standalone documents. */
+    private readonly apiPassword?: string,
   ) {}
 
-  private get credentials() {
-    return {
-      TerminalNumber: this.terminalNumber,
-      UserName: this.userName,
-    };
-  }
-
-  private async request<T>(path: string, body: unknown): Promise<T> {
+  private async post<T extends { ResponseCode: number; Description?: string }>(
+    path: string,
+    body: object,
+  ): Promise<T> {
     const res = await this.fetchFn(`${this.baseUrl}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...this.credentials, ...(body as Record<string, unknown>) }),
+      body: JSON.stringify(body),
     });
-    const data = await res.json() as { ResponseCode?: number; Description?: string } & T;
-    // Cardcom signals errors via ResponseCode in body, not HTTP status
+    const data = (await res.json()) as T;
+    // Cardcom reports failures in ResponseCode
     if (data.ResponseCode !== 0) {
-      throw new CardcomError(
-        res.status,
-        `ResponseCode ${data.ResponseCode}: ${data.Description ?? "Unknown error"}`,
-      );
+      throw new CardcomError(res.status, data.ResponseCode, data.Description ?? "Unknown error");
     }
     return data;
   }
 
-  // POST /Transactions/LowProfile/Create
-  async createPaymentLink(
-    params: CardcomCreatePaymentLinkParams,
-  ): Promise<CardcomCreatePaymentLinkResponse> {
-    return this.request<CardcomCreatePaymentLinkResponse>(
-      "/Transactions/LowProfile/Create",
-      params,
-    );
+  private get terminal() {
+    return { TerminalNumber: this.terminalNumber, ApiName: this.apiName };
   }
 
-  // POST /Transactions/ChargeToken
-  async chargeToken(
-    params: CardcomChargeTokenParams,
-  ): Promise<CardcomChargeTokenResponse> {
-    return this.request<CardcomChargeTokenResponse>("/Transactions/ChargeToken", params);
+  // POST /LowProfile/Create
+  createPaymentPage(params: CardcomCreatePageParams) {
+    return this.post<CardcomCreatePageResponse>("/LowProfile/Create", { ...this.terminal, ...params });
   }
 
-  // GET /Transactions/{TransactionId}
-  async getTransaction(transactionId: number): Promise<CardcomTransactionStatusResponse> {
-    const url = new URL(`${this.baseUrl}/Transactions/${transactionId}`);
-    url.searchParams.set("TerminalNumber", this.terminalNumber);
-    url.searchParams.set("UserName", this.userName);
-    const res = await this.fetchFn(url.toString(), { method: "GET" });
-    const data = await res.json() as { ResponseCode?: number; Description?: string } &
-      CardcomTransactionStatusResponse;
-    if (data.ResponseCode !== 0) {
-      throw new CardcomError(
-        res.status,
-        `ResponseCode ${data.ResponseCode}: ${data.Description ?? "Unknown error"}`,
-      );
-    }
-    return data;
+  // POST /LowProfile/GetLpResult
+  getPageResult(lowProfileId: string) {
+    return this.post<CardcomPageResult>("/LowProfile/GetLpResult", {
+      ...this.terminal,
+      LowProfileId: lowProfileId,
+    });
+  }
+
+  // POST /Transactions/Transaction
+  chargeToken(params: CardcomTokenChargeParams) {
+    return this.post<CardcomTransactionResponse>("/Transactions/Transaction", {
+      ...this.terminal,
+      ...params,
+    });
+  }
+
+  // POST /Documents/CreateDocument (requires the API password)
+  createDocument(document: CardcomDocument & { DocumentTypeToCreate: CardcomDocumentType }) {
+    if (!this.apiPassword) throw new Error("Cardcom apiPassword is required to create documents");
+    return this.post<CardcomDocumentInfo>("/Documents/CreateDocument", {
+      ApiName: this.apiName,
+      ApiPassword: this.apiPassword,
+      Document: document,
+    });
   }
 }

@@ -209,12 +209,15 @@ Deno.serve(async (req) => {
   const phone = normalizeIsraeliPhone(rawPhone);
 
   // Queue for outbound callback
+  // Columns of templates/migrations/001_call_queue.sql; dispatch-calls.ts places the call
   const { error } = await supabase.from("call_queue").insert({
     phone_number: phone,
-    contact_name: name,
-    contact_email: email || null,
-    metadata: { source: "jotform", service, notes, submissionId: payload.submissionID },
-    status: "pending",
+    lead_name: name,
+    lead_email: email || null,
+    agent_id: Deno.env.get("DEFAULT_AGENT_ID")!,
+    from_number: Deno.env.get("DEFAULT_FROM_NUMBER")!,
+    campaign: "jotform",
+    lead_data: { service, notes, submissionId: payload.submissionID },
   });
 
   if (error) {

@@ -94,6 +94,9 @@ create table if not exists do_not_call (
 --   ) $$
 -- );
 
--- RLS policies (adjust to your auth setup)
--- alter table call_queue enable row level security;
--- alter table call_outcomes enable row level security;
+-- Row level security: ON, with no policy, so the anon and signed-in keys read and write nothing. These tables hold
+-- names, phone numbers and e-mails. The edge functions use the service role key, which bypasses RLS. Add a policy
+-- only for what your own app must read with the anon or a user key.
+alter table call_queue enable row level security;
+alter table call_outcomes enable row level security;
+alter table do_not_call enable row level security;
