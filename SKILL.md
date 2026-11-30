@@ -263,7 +263,10 @@ no answer came back (its delivery reads `unknown` too); an HTTP endpoint that an
 test's `delivery_id` is the delivery to send again with `POST /deliveries/{id}/retry`; a 2xx
 the tool could not use reads `failed` (`output_schema_invalid`, `invalid_json_response`,
 `response_too_large`) and is never sent again — fix the tool's Outputs and run a new test (a connected-app
-action that fails on the app's side still reads `unknown` until it is reconciled). Transfer
+action that fails on the app's side still reads `unknown` until it is reconciled). An HTTP tool
+whose Outputs are closed (`additionalProperties: false`) drops a field it does not declare and
+uses the rest of the answer; required fields and types are still checked, and an answer with
+none of the declared fields is still `output_schema_invalid`. Transfer
 tests are mock-only and confer no live-call authority. Unavailable services do not
 authorize a legacy fallback or a real call; observe the deployment's readiness gates.
 
@@ -1318,6 +1321,7 @@ step of the conversation, or only on the steps of the workflow that use it.
 4. **Where each input comes from** (which calendar, the caller's number, the time the caller
    wants): Fixed (`literal`), From the call (`request`, or an earlier step; not `stored`, which nothing writes), AI (`model`) or Choose from a
    list (`model` with `options`) — see *Action inputs* in [`yappr-api.md`](yappr-api.md).
+   `{"kind": "omit"}` sends nothing for an input (not for a calendar or a required input).
    Configuration (calendar, time zone, duration) is Fixed; what the caller says is AI.
 5. Publish when the write answers `live: false` (`POST /agents/{id}/workflow/publish`).
 
@@ -1326,23 +1330,50 @@ step of the conversation, or only on the steps of the workflow that use it.
 The user says "give this agent my Google Calendar" (or Gmail, HubSpot, any connected app):
 
 1. `GET /tool-connections?toolkit=googlecalendar&state=ready` — pick the account. One ready
-   account: use it. Several: ask which (by `label`). None: connect one first (Step 1B.3 above).
-2. Optional: `GET /tool-connections/{id}/actions` to show what the agent will be able to do
-   (`default: true` rows) and offer "more actions".
-3. `POST /agents/{id}/integrations {"connection_id": "...", "expected_version": <draft.version>}`
-   — add `"actions": [...]` only to narrow or widen the defaults (an availability-only agent:
-   `GOOGLECALENDAR_FIND_FREE_SLOTS`, `GOOGLECALENDAR_EVENTS_LIST`).
-4. Read `live`. `true`: done, the next call can use it. `false`: `not_live_reason` says why —
-   usually publish with `POST /agents/{id}/workflow/publish`. `503` with `Retry-After`: the
-   app's actions were still being prepared; send the same request again.
-5. Tell the agent in its instructions when to use the app ("check free time before offering a
-   slot; never book without the caller's yes") and, for Sheets/monday.com/Slack, which
-   sheet/board/channel. The functions themselves are added for you.
+   account: use it. Several: ask which (by `label`). None: connect one first (Step 1B.3 above;
+   a person signs in, you never ask for a password or key). `POST /tool-connections/{id}/check`
+   shows whether the account actually works: `ready` only means it is signed in.
+2. `GET /tool-connections/{id}/actions` shows what the agent can do: `default: true` rows switch
+   on by themselves (the safe set), `essential: true` rows are the app's main actions.
+3. `POST /agents/{id}/integrations {"connection_id": "...", "expected_version": <draft.version>}`.
+   Leave `actions` out for the safe set: Google Calendar finds free time and books an event,
+   Gmail drafts, and Outlook, HubSpot, Salesforce, Calendly and monday.com switch on a short list
+   of the same kind (the list per app is in `yappr-api.md`, "The safe set"). Looking up other people's records,
+   changing, cancelling, deleting and sending stay off, and Google Sheets, Slack, WhatsApp and
+   every other app switch on nothing. Name more actions only when the person asks, after telling
+   them what each lets a caller do (listing calendar events lets any caller hear other people's
+   bookings). To change or cancel a booking, also name the action that finds it (calendar:
+   `GOOGLECALENDAR_EVENTS_LIST`, then `GOOGLECALENDAR_PATCH_EVENT` or `GOOGLECALENDAR_DELETE_EVENT`).
+   - `422 INTEGRATION_ACTIONS_REQUIRED`: the app switches nothing on. Read the
+     `INTEGRATION_ACTION_OFFERED` issues, ask the person what the agent may do, and send those
+     names in `actions`. `INTEGRATION_ACTION_UNKNOWN` lists them too.
+   - `422 INTEGRATION_ACTION_BLOCKED`: that action is never given to an agent (secrets, sign-in
+     or access settings, logs, running code or database queries, deleting a whole store of
+     data). Leave it out.
+4. Settings. Calendar: `GET /tool-connections/{id}/options/calendars`, then fix the chosen one
+   with a Fixed source (`{"kind": "literal", ...}`, see *Action inputs* in `yappr-api.md`);
+   `primary` is the main calendar. Sheets, monday.com, Slack and Calendly: send the spreadsheet
+   and sheet, board, channel or meeting type on each action in `actions`
+   (`{"action": "<slug>", "inputs": {...}}`). Without it the write is saved but not published
+   (`inputs_missing`). Guests, copies and sender addresses are not sent by a newly added action until you set
+   a source.
+5. Read the answer. `live: true`: done, the next call can use it. `live: false`: calls have not
+   changed. `not_live_reason` says why and what fixes it: usually publish with
+   `POST /agents/{id}/workflow/publish`; `inputs_missing`: set the input named in `issues`;
+   `settings_left_out`: switch that action off, or publish to use it without that limit. Never
+   tell the person a change is live when `live` is `false`. `503` with `Retry-After`: the app's
+   actions were still being prepared; send the same request again. The check and the calendar
+   list may answer `202`: wait `Retry-After` and send the same request again.
+6. Tell the agent in its instructions when to use the app ("check free time before offering a
+   slot; never book without the caller's yes"). The functions themselves are added for you, and
+   the sheet, board or channel is set on the action, not in the instructions. Then have the
+   person try one test call.
 
 Change the actions later with `PATCH /agents/{id}/integrations/{integration_id}`, remove with
-`DELETE`. An agent with separate per-action tools for the account shows them in
-`separate_action_tools`; `replace_action_tools: true` on the POST swaps them when `switchable`.
-Previous-engine agents answer `422 AGENT_ENGINE_UNSUPPORTED`.
+`DELETE`. A removal or switch-off that answers `live: false` is only in the draft: calls can
+still use what `still_on_live_calls` names until you publish. An agent with separate per-action
+tools for the account shows them in `separate_action_tools`; `replace_action_tools: true` on the
+POST swaps them when `switchable`. Previous-engine agents answer `422 AGENT_ENGINE_UNSUPPORTED`.
 
 For a scheduling agent, read the calendar in a before-call step instead of during the call; see *Offering calendar times without a tool call* above.
 
