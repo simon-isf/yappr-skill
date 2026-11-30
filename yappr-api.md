@@ -1732,9 +1732,12 @@ one). `{engine: workflow_v1|legacy, draft_version, live_version, draft_has_chang
 data: [Entry]}`, everything for every step first (in the order it was added), then what only some
 steps use, then End call.
 `Entry = {id, kind: app|webhook|transfer|end_call, title, scope: agent|steps, status:
-live|not_live|building|reconnect_required|always_on, app?, app_name?, connection_id?,
-account_label?, tool_id?, actions: [Action], used_in: [{phase: before|during|after, node_id,
-label}]}`.
+live|not_live|building|reconnect_required|always_on, on_live_calls?, app?, app_name?,
+connection_id?, account_label?, tool_id?, actions: [Action], used_in: [{phase:
+before|during|after, node_id, label}]}`. `status: live` means the published version gives it
+with these settings. `on_live_calls` (entries on every step only) means the published version
+gives that account or tool to every step, however it is set, so calls use it now: a removal
+that is saved but not published leaves it `true`.
 `Action = {action (app slug, null for a webhook or transfer), name, name_he?, binding_id, tool_id?,
 bindable? (apps), inputs: {<input>: source}, overrides: [{node_id, binding_id, inputs}]}`.
 `id` is `i_<hex>` for an app and `tg_<hex>` for a webhook or transfer on every step (change both
@@ -1748,40 +1751,85 @@ its steps use), read-only. `404 AGENT_NOT_FOUND`, `503 WORKFLOW_STORAGE_UNAVAILA
 #### Give an agent a whole connected app
 
 An app is a connected account given to the **whole agent**: on every step of its
-calls the agent can use that account's actions. Connecting an app makes its default actions
+calls the agent can use that account's actions. Connecting an app makes its safe actions
 ready; giving it to an agent is one request. Never hand-build one tool per action for a
 during-call capability — that is what an integration is. Per-action app tools (Unified Tools,
 `workflow.kind: "app"`) are only for a before-call or follow-up step, an `action` node or a
 sequence step.
 
-Default actions: a curated set for the most used apps (Google Calendar: find free time, list,
-book, change and cancel events; Gmail: send and draft, never reading the mailbox; Sheets,
-Outlook, HubSpot, Salesforce, Calendly, Slack, WhatsApp, monday.com), otherwise the provider's
-important actions minus destructive and admin ones, reads first, at most 12. Limits: 24 actions
-per integration, 8 integrations and 64 integration actions per agent. For Sheets, monday.com and
-Slack, name the sheet, board or channel in the agent's instructions.
+**The safe set.** Adding an app without naming actions (or with `"actions": "default"`) switches
+on a safe set only: reading the business's own free time and setup, creating new things and
+drafting.
+
+| App | Switches on |
+| --- | --- |
+| Google Calendar | Find free time, book an event |
+| Gmail | Draft an email |
+| Outlook | Find meeting times, book an event, draft an email |
+| HubSpot | Add a contact, a note, a task, a deal; log a meeting |
+| Salesforce | Add a lead, a contact, a task, an opportunity |
+| Calendly | List meeting types, find free times, create a booking link, book a meeting |
+| monday.com | Add an item |
+| Google Sheets, Slack, WhatsApp and every other app | Nothing: name the actions |
+
+Looking up or listing other people's records, changing, cancelling, deleting and sending stay
+off until you name them in `actions`. Name them only when the person asks, after telling them
+what each lets a caller do (listing calendar events, for one, lets any caller hear other
+people's bookings). To change or cancel something, also name the action that finds it (for a
+calendar: `GOOGLECALENDAR_EVENTS_LIST`, then `GOOGLECALENDAR_PATCH_EVENT` or
+`GOOGLECALENDAR_DELETE_EVENT`). Guests, copies and sender addresses are not sent by a newly
+added action until you set a source for that input. A setting chosen once for the app
+(spreadsheet, sheet, channel, board, meeting type) has no default: send it inside `actions`, on
+each action that takes it (see *Action inputs*). An action that needs one that nobody set is
+saved but not published (`inputs_missing`). Limits: 24 actions per integration, 8 integrations
+and 64 integration actions per agent.
+
+**Actions that are never given.** Some actions are never offered to an agent: those that read
+or change secrets, keys, passwords or tokens, sign-in or access settings (permissions, roles,
+members, share links, mail forwarding and filters, webhooks) or logs, run code or database
+queries, or delete a whole store of data. Naming one is `422 INTEGRATION_ACTION_BLOCKED`. An
+agent that already has one keeps it exactly as it is, or can drop it. `GET
+/tool-connections/{id}/actions` lists such an action (`blocked: true`) only when the account
+already has a tool for it; `GET /tool-apps/{app}/actions` never lists it, reading one with `GET
+/tool-apps/{app}/actions/{action}` is `422 WORKFLOW_ACTION_BLOCKED`, and a new tool built on one
+fails with `error_code: action_blocked`.
 
 #### GET /tool-connections/{id}/actions
 
 **Scopes:** `tool-connections:read`. Every action of the account's app at the version its
-actions are built at, defaults first: `{connection: {id, app, app_name, label, state}, version,
-truncated, defaults_final, prepared, data: [{action, name, name_he, description, effect: read|write|delete, default, ready}]}`.
-A large app's list is read in the background the first time: `truncated: true` lists the defaults
-plus what is read so far (ask again shortly for the rest); it stays `true` for good on a list that
-stops (over 1000 actions, or a part the catalogue cannot serve). `503` with `Retry-After` means even
-the defaults are not read yet — send the same request again. `defaults_final` says whether
-`"actions": "default"` is taken now: always for a curated app (Google Calendar, Gmail, HubSpot...),
-an app read before, or a list that stops; `false` only while another app's list is read the first
-time — then assigning with `"default"` answers `503` + `Retry-After` (name the actions to assign at once).
+actions are built at, the safe set first: `{connection: {id, app, app_name, label, state}, version,
+truncated, defaults_final, prepared, data: [{action, name, name_he, description, effect: read|write|delete, default, essential, blocked?, ready, inputs}]}`.
+`default: true` is in the safe set (on when the app is added without naming actions);
+`essential: true` marks the app's main actions, on or off. An app Yappr has not reviewed has
+neither. A large app's list is read in the background the first time: `truncated: true` lists the
+main actions plus what is read so far (ask again shortly for the rest); it stays `true` for good
+on a list that stops (over 1000 actions, or a part the catalogue cannot serve). `503` with
+`Retry-After` means even the main actions are not read yet: send the same request again.
+`defaults_final` is always `true`: the safe set is fixed however far the list is read.
 
 #### POST /tool-connections/{id}/actions/prepare
 
 **Scopes:** `tool-connections:manage` (a key preparing actions for the first time also needs
-`tools:create`). Body: none, `{}` or `{"actions": ["SLUG", ...]}`. Makes the actions ready so
-an assign is instant; repeat-safe. `{prepared, version, data: [{action, status: ready|building|
+`tools:create`). Body: none, `{}` or `{"actions": ["SLUG", ...]}`. Makes the safe actions (or
+the ones named) ready so an assign is instant; repeat-safe. `{prepared, version, data: [{action, status: ready|building|
 unavailable, reason?}]}`. `building` with `reason: metadata_preparing`: the app's catalogue is
 still being read for that action — prepare again in a few seconds. `unavailable` reasons: `not_eligible` (files or similar), `needs_setup`
-(needs fixed settings — use a tool of its own on a step), or the build's error code.
+(needs fixed settings: use a tool of its own on a step), `action_blocked` (never given to an agent, even where a tool for it already
+exists), or the build's error code. Naming an action the app does not have is `422 INTEGRATION_ACTION_UNKNOWN`, followed by
+`INTEGRATION_ACTION_OFFERED` issues naming actions you can send.
+
+#### POST /tool-connections/{id}/check
+
+**Scopes:** `tool-connections:manage`. No body, no query. One harmless read through the account,
+so "signed in" (`ready`) is never mistaken for "works": `{connection_id, ready, check: {status:
+working|app_reports_problem|reconnect_needed|unreachable|not_checked, code, reading, reason?,
+action?, checked_at}}`. `not_checked` is not the same as working. It waits up to about 25 s; still
+running then, the answer is `202` with `Retry-After`: wait that long and send the same request
+again, which reads the same check. Your checks of one account (the same key or user; for Google
+Calendar, your calendar listings too) share a read while it runs and for a few seconds after. A
+read that quickly got no useful answer is tried again, three reads at most, before the check says
+`unreachable`. `409 TOOL_CONNECTION_NOT_READY` (sign in again with `POST
+/tool-connections/{id}/reconnect`), `429 CONNECTION_CHECK_BUSY` (`Retry-After`).
 
 #### GET /tool-connections/{id}/agents
 
@@ -1800,13 +1848,20 @@ building|reconnect_required}`.
 
 **Scopes:** `agents:update`. Body `{connection_id, actions?: "default" | [slug], publish?: true,
 expected_version?, replace_action_tools?: false}`. `201 {integration, skipped_actions, draft_version, live,
-not_live_reason?, issues?, settings_updated_at?}`. `skipped_actions: [{action, reason, message}]`
-names each default the app cannot offer a voice agent (left out); `settings_updated_at` (when
+not_live_reason?, issues?, left_out_settings?, settings_updated_at?}`. `skipped_actions: [{action, reason, message}]`
+names each safe-set action the app cannot offer a voice agent (left out); `settings_updated_at` (when
 `live`) is the agent's new token for `PATCH /agents/{id}` `expected_updated_at`. Saves the draft (one binding per action, on every conversation
 step) and publishes in the same request when the draft had no other unpublished change.
-`not_live_reason`: `draft_has_other_changes`, `agent_not_published`, `publish_not_requested`,
-`publish_refused` (with the compiler's `issues`), `publish_unavailable` — then publish with
-`POST /agents/{id}/workflow/publish`. First use of an app can take a few seconds; still
+When `live` is `false`, calls have not changed: `not_live_reason` says why and the change is
+saved in the draft. For `draft_has_other_changes`, `agent_not_published`, `publish_not_requested`
+and `publish_unavailable`, publish with `POST /agents/{id}/workflow/publish`. `publish_refused`
+names what the compiler refused in `issues`. `inputs_missing`: an action needs an input that has no
+source (a spreadsheet, a channel, a board); `issues` names it and the PATCH that sets it, and
+nothing is published until it is set. `settings_left_out`: a setting you sent has nowhere to go
+on an action, so that action is not limited by it; `left_out_settings: [{action, name, label}]`
+names each one. Switch that action off, or publish to use it without the limit.
+
+First use of an app can take a few seconds; still
 preparing after ~12 s is `503 WORKFLOW_TOOL_CONTROL_UNAVAILABLE` with `Retry-After`, nothing
 saved — send it again. `replace_action_tools: true` swaps the agent's separate per-action tools
 for the account (only when `separate_action_tools[].switchable`).
@@ -1814,19 +1869,37 @@ for the account (only when `separate_action_tools[].switchable`).
 Refusals: `404 AGENT_NOT_FOUND | TOOL_CONNECTION_NOT_FOUND`, `409 INTEGRATION_ALREADY_ASSIGNED`
 (use PATCH) `| WORKFLOW_CONFLICT`, `422 AGENT_ENGINE_UNSUPPORTED` (previous-engine agent) `|
 TOOL_CONNECTION_NOT_READY` (reconnect) `| INTEGRATION_ACTION_UNKNOWN | INTEGRATION_ACTION_UNAVAILABLE`
-(each at `/actions/<n>`) `| INTEGRATION_LIMIT | INTEGRATION_SWITCH_UNAVAILABLE`, `403
-WORKFLOW_ACTOR_DENIED` (key needs `tools:create`) `| WORKFLOW_ENVIRONMENT_MISMATCH`.
+(each at `/actions/<n>`) `| INPUT_SOURCE_INVALID` (each bad source by path) `| INTEGRATION_LIMIT |
+INTEGRATION_SWITCH_UNAVAILABLE` (nothing to replace, or separate tools that run a blocked
+action), `403 WORKFLOW_ACTOR_DENIED` (key needs `tools:create`) `| WORKFLOW_ENVIRONMENT_MISMATCH`.
+Two more refusals to handle, nothing saved for either:
+- `422 INTEGRATION_ACTIONS_REQUIRED`: the app switches nothing on and you named no action.
+  `issues[]` entries with `code: "INTEGRATION_ACTION_OFFERED"` and a message such as
+  `GOOGLESHEETS_ADD_SHEET (write)` name actions you can send (main ones first, at most 60);
+  `GET /tool-connections/{id}/actions` lists them all. `INTEGRATION_ACTION_UNKNOWN` for a name
+  the app does not have is followed by the same entries. Ask the person what the agent may do,
+  then send `actions`.
+- `422 INTEGRATION_ACTION_BLOCKED`: an action that is never given to an agent (see above), at
+  `/actions/<n>`. Leave it out.
 
 #### PATCH /agents/{id}/integrations/{integration_id}
 
 **Scopes:** `agents:update`. Body `{actions: "default" | [slug], publish?, expected_version?}`.
-Replaces the action list; kept actions keep their binding. Same answer (`200`), publish rule and
-refusals, plus `404 INTEGRATION_NOT_FOUND`.
+Replaces the action list; kept actions keep their binding. `"default"` is the safe set: it
+replaces what is on, so it can switch actions off. Same answer (`200`), publish rule and
+refusals, plus `404 INTEGRATION_NOT_FOUND`. An action the integration already has that is never
+given stays as it is until you leave it out; changing what it is sent is the same
+`INTEGRATION_ACTION_BLOCKED` (`issues[]` names each input), and sending its current source is
+accepted. With `live: false` and actions switched off, `still_on_live_calls` names the ones
+live calls can still use.
 
 #### DELETE /agents/{id}/integrations/{integration_id}
 
 **Scopes:** `agents:update`. Query `publish` (default true), `expected_version`. `200 {removed:
-true, draft_version, live, settings_updated_at?}`. The account stays connected.
+true, draft_version, live, not_live_reason?, still_on_live_calls?, settings_updated_at?}`. The
+account stays connected. With `live: false` the removal is only in the draft: calls still use
+what `still_on_live_calls` names (the actions, or for a webhook or transfer its tool id) until
+you publish.
 
 In the workflow document the integration is `integrations: [{id, connection_id, app, actions:
 [{action, binding_id}]}]`; a save puts every integration binding on every conversation step.
@@ -1845,6 +1918,11 @@ own `InputSource` — there is no second model. Four choices:
 | AI | `{"kind":"model","path":"/<input>"}` | The agent fills it from the conversation. During the call only. |
 | Choose from a list | `{"kind":"model","path":"/<input>","options":[{"value","label"}]}` | The agent picks one of 1–20 by label; the tool gets the value. Text inputs (or a list of text) only. |
 
+A write to `/agents/{id}/integrations` also takes `{"kind": "omit"}` for an input: it sends nothing
+and stays that way through later writes (a calendar, which always has a value, and a required input
+cannot be omitted: `422 INPUT_SOURCE_INVALID`), and `null`, which puts the input back to its
+default.
+
 Which calendar is a **Fixed** setting, never prompt text: do not paste calendar ids into instructions.
 
 - **Catalogue specs.** `GET /tool-connections/{id}/actions` gives each action `description_he`,
@@ -1857,16 +1935,26 @@ Which calendar is a **Fixed** setting, never prompt text: do not paste calendar 
   `{resource: "calendars", data: [{value, label, primary, detail}]}`, the main one first as
   `value: "primary"`, writable calendars only. Read live through the account's own List calendars
   action (no effect); waits up to ~10 s. `202 {status: "loading", retry_after}` + `Retry-After`: the
-  listing goes on, ask again after `retry_after` s and the same listing answers (your asks within
-  2 min share one read). `409 RESOURCE_OPTIONS_RECONNECT_REQUIRED` (Google refused the account's
-  read) or `409 TOOL_CONNECTION_NOT_READY`: reconnect it (`POST /tool-connections/{id}/reconnect`).
-  `429 RESOURCE_OPTIONS_BUSY` + `Retry-After`. `503 RESOURCE_OPTIONS_PROVIDER_UNAVAILABLE` /
-  `RESOURCE_OPTIONS_UNAVAILABLE`: retry later, or take the id from the user. `422 RESOURCE_UNSUPPORTED`
-  (not Google Calendar).
+  listing goes on, ask again after `retry_after` s and the same listing answers (your listings
+  within 2 min share one read, and so do your checks of the account). A read Google did not answer
+  usefully is tried again, three reads at most. `409 RESOURCE_OPTIONS_RECONNECT_REQUIRED` (Google
+  refused the account's read) or `409 TOOL_CONNECTION_NOT_READY`: reconnect it (`POST
+  /tool-connections/{id}/reconnect`). `429 RESOURCE_OPTIONS_BUSY` + `Retry-After`. `503
+  RESOURCE_OPTIONS_PROVIDER_UNAVAILABLE` (Google did not answer; `Retry-After: 30`, and asking after
+  that reads again) / `RESOURCE_OPTIONS_UNAVAILABLE` (our side; `Retry-After`): retry later, or take
+  the id from the user. `422 RESOURCE_UNSUPPORTED` (not Google Calendar). `primary` is the
+  account's main calendar and the default of every calendar input, so a failed listing never blocks
+  you.
 - **Set them on a grant.** POST / PATCH `actions` items may be `{"action": slug, "inputs":
   {"<input>": source}}`; an action kept by a PATCH keeps its sources except the ones sent.
   Sources only: `PATCH /agents/{id}/integrations/{i_…}` `{"inputs": {"<action slug>": {"<input>":
   source | null}}}` (`null` = back to the catalogue default).
+- **Settings chosen once for the app** (spreadsheet, sheet, channel, board, meeting type) have no
+  default: the action lists each in `inputs` with `role: config`, and you send it on each action
+  that takes it, under that action's own name for it (Add or update rows takes the spreadsheet as
+  `spreadsheetId`). A similar name the action does not take (`channel_id` for `channel`) is
+  `422 INPUT_SOURCE_INVALID`, naming what it does take. An action that takes nothing like it
+  cannot be limited by it: the write is saved but not published (`settings_left_out`).
 - **Webhook or transfer on every step:** `POST /agents/{id}/integrations` `{"tool_id", "inputs"?}`
   (an HTTP or transfer tool) → `integration: {id: "tg_<8hex>", kind: webhook|transfer, tool_id,
   name, binding_id: "t_<8hex>", inputs, overrides, status}`; listed under `tool_grants` on GET;
@@ -1949,10 +2037,14 @@ before choosing an action version, and expect `422 WORKFLOW_DATED_VERSION_REQUIR
 there for a `version: null` app — it cannot be used yet, pick another.
 
 The `/tool-apps` reads forward the catalog service's own failures: a `WORKFLOW_*` code
-you will not find documented elsewhere — `WORKFLOW_DATED_VERSION_REQUIRED` above is the
-one named exception — always carried as `422` or `503`. Branch on the status, not the
+you will not find documented elsewhere (`WORKFLOW_DATED_VERSION_REQUIRED` above and
+`WORKFLOW_ACTION_BLOCKED` below are the named exceptions) always carried as `422` or `503`. Branch on the status, not the
 code — retry a `503` unchanged; a `422` means the catalog rejected the request itself, so
 re-read the app or action and correct the query.
+
+An action that is never given to an agent (it reads or changes secrets, sign-in or access
+settings or logs, runs code or database queries, or deletes a whole store of data) is not
+listed by `GET /tool-apps/{slug}/actions`, and reading it is `422 WORKFLOW_ACTION_BLOCKED`.
 
 **Finding an action.** `GET /tool-apps/{slug}/actions?version=<dated>&search=free%20slots`
 filters by name, slug and description in the catalogue itself (1–100 characters, one line,
@@ -2286,6 +2378,14 @@ item that is itself too large, or more than ten lists to cut; an answer to a ste
 after the call, or inside a sequence; and the calendar availability check. The code is
 `response_too_large` (HTTP tool) or `broker_output_contract_invalid` (connected app); fix it by
 returning fewer items, paging, or narrowing the request.
+
+**Fields the Outputs do not declare.** An HTTP tool whose Outputs are closed
+(`additionalProperties: false`) drops a field it does not declare: the field never reaches the
+agent, and the rest of the answer is used. Required fields and types are still checked. A closed
+object (the answer, or one inside it) that has members but none of its declared fields is still
+`output_schema_invalid`; closed Outputs that declare no fields accept any object and keep nothing
+of it. A tool test's `mock_output` follows the same rule on an HTTP tool. App and transfer tools
+refuse a field their closed Outputs do not declare.
 
 ### GET /tools
 
