@@ -553,7 +553,7 @@ its response, not `null`.
       "extraction_parameters": [{"name": "camelCaseName", "description": "AI instruction for what to extract from the call"}],
       "execution_version": "workflow_v1",
       "published_workflow_revision_id": "uuid | null",
-      "model": "gemini-3.1-flash-live | gemini-3.8-live | gpt-live | null",
+      "model": "gemini-3.1-flash-live | gemini-3.8-live | gpt-live | gpt-live-1.1 | null",
       "resolved_model": "string",
       "live": true,
       "inbound": { "phone_numbers": [], "sip_endpoints": [] },
@@ -623,7 +623,7 @@ Fetch complete config of a single agent. Same two shapes as `GET /agents` above 
   "extraction_parameters": [{"name": "camelCaseName", "description": "AI instruction for what to extract from the call"}],
   "execution_version": "workflow_v1",
   "published_workflow_revision_id": "uuid | null",
-  "model": "gemini-3.1-flash-live | gemini-3.8-live | gpt-live | null",
+  "model": "gemini-3.1-flash-live | gemini-3.8-live | gpt-live | gpt-live-1.1 | null",
   "resolved_model": "string",
   "live": true,
   "inbound": { "phone_numbers": [], "sip_endpoints": [] },
@@ -680,8 +680,8 @@ deliberate, below it eager — so for that half `0.05` and `0.69` behave
 identically, as do `0.70` and `1.00`. Move it across the default, not by 0.05.
 
 The eight expressive voices (`Keren`, `Eitan`, `Hila`, `Ido`, `Boaz`, `Tali`,
-`Erez`, `Efrat`) run their own turn-taking, so `temperature` and the three
-`vad_*` fields are rejected with `400` on an agent using one. They stop when the
+`Erez`, `Efrat`, the voices of `gpt-live` and `gpt-live-1.1`) run their own turn-taking, so
+`temperature` and the three `vad_*` fields are refused on an agent using one (`400`, or `422 WORKFLOW_SETTINGS_UNSUPPORTED` when only those fields are sent). They stop when the
 caller talks over them, like every other agent.
 
 On the Gemini voices a `temperature` below `0.3` is stored and returned as sent, and the agent
@@ -715,7 +715,7 @@ description (optional, up to 2,000 characters), language (optional, `he` default
 and `en-US`/`en-GB` as `en`; anything else is `400` with an issue at `/language`),
 authoring_locale (optional, `he` or `en`), greeting_message (optional; the key then also
 needs `agents:update`), model (optional, `gemini-3.1-flash-live` or `gemini-3.8-live`;
-omitted means automatic — `gpt-live` is set afterwards with `PATCH`), template (optional,
+omitted means automatic — `gpt-live` and `gpt-live-1.1` are set afterwards with `PATCH`), template (optional,
 below) and workflow.global_instructions (up to 100,000 characters) are accepted. Name is
 trimmed and limited to 200 characters. IDs, name on the canonical workflow, and execution
 ownership are assigned by Yappr; never send execution_version, publication pointers, legacy
@@ -830,7 +830,9 @@ together, VAD, timeouts, background sound, extraction parameters, and the rest) 
 its current **draft** workflow document — bindings, positions, everything — become
 one new agent. The body, or no body at all, is optional; `{"name":"...","description":"...","language":"he","model":"...","fork_tools":true}`
 are the only fields accepted, all optional (`model` gives the copy another model of the
-source voice's family, or `null` for automatic). `name` defaults to `"<source name> (copy)"`,
+source voice's family: a Gemini id or `null` for automatic on a standard voice, `gpt-live` or
+`gpt-live-1.1` on an expressive one; omitted, the copy keeps the source's model). `name`
+defaults to `"<source name> (copy)"`,
 or the Hebrew equivalent when the copy's language is `he`; omitting `description` or
 `language` copies the source's own value, and sending `description: null` clears it on
 the copy. An `Idempotency-Key` header (16–128 letters, digits, `_` or `-`) is required,
@@ -960,7 +962,7 @@ the count; after the last one the call ends as before (`Caller inactive`). `0` h
 the first timeout without asking. `idle_reminder_text` (up to 200 characters) is the line,
 said word for word; `null` (or blank) is a short default in the call's language — Hebrew
 "הלו, אתם עדיין על הקו?", English "Hello, are you still there?", and for any other language
-or `multi` the agent asks in its own words. Every agent kind, both models, phone and web.
+or `multi` the agent asks in its own words. Every agent kind, every model, phone and web.
 A workflow agent's change reaches its calls without saving the workflow. A bad value is
 `422 WORKFLOW_SETTINGS_REQUEST_INVALID` naming the field (workflow agents) or `400` (legacy).
 
@@ -8203,7 +8205,7 @@ Yonatan, David, Gil, Adam, Amir, Omer, Tom, Benny, Nir, Natan, Yosef, Ariel, Roi
 
 **Default:** `Michal` when use case is unclear. Every voice speaks every call language.
 
-**Expressive voices (8, the `gpt-live` model):** `Keren` (female), `Eitan` (male), `Hila`
+**Expressive voices (8, the GPT Live models `gpt-live` and `gpt-live-1.1`):** `Keren` (female), `Eitan` (male), `Hila`
 (female), `Ido` (male), `Boaz` (male), `Tali` (female), `Erez` (male), `Efrat` (female). They
 run their own turn-taking, so `temperature` and `vad_*` are refused on them.
 
@@ -8211,21 +8213,29 @@ run their own turn-taking, so `temperature` and `vad_*` are refused on them.
 
 ## Voice Models
 
-An agent's `model` is `gemini-3.1-flash-live`, `gemini-3.8-live`, `gpt-live`, or `null` for
-automatic (Yappr picks the Gemini model from the agent's `language`); `resolved_model`
-(read-only) is what its calls run on. The two Gemini models share the 30 standard voices;
-`gpt-live` speaks with the 8 expressive ones. `GET /billing/rates` lists the price per minute.
+An agent's `model` is `gemini-3.1-flash-live`, `gemini-3.8-live`, `gpt-live`, `gpt-live-1.1`,
+or `null` for automatic (Yappr picks the Gemini model from the agent's `language`);
+`resolved_model` (read-only) is what its calls run on. The two Gemini models share the 30
+standard voices; `gpt-live` and `gpt-live-1.1` share the 8 expressive ones.
+`GET /billing/rates` lists the price per minute.
+
+`gpt-live-1.1` is GPT Live 1.1, the newer version of GPT Live: same voices, settings, limits
+and price. `gpt-live` stays the first version, and no agent moves to 1.1 unless you send it.
+Where this skill says GPT Live without a version, it means both. Do not switch a customer's
+agent to it unasked; suggest a test call first, Hebrew included.
 
 | You send | What happens |
 |----------|--------------|
 | `model` between the two Gemini ids and `null` | The model changes, the voice stays |
+| `model` between `gpt-live` and `gpt-live-1.1`, on an expressive voice | The model changes, the voice stays |
 | `model` together with a `voice` of that model's family | Both change |
 | `model` alone that crosses families | `400 WORKFLOW_SETTINGS_MODEL_INVALID` listing the voices to choose from |
-| `voice` alone from the other family | The agent moves to that family |
-| `gpt-live` with `temperature` or `vad_*` | Refused |
+| `voice` alone from the agent's own family | The voice changes, the model stays |
+| `voice` alone from the other family | The agent moves to that family: an expressive voice selects `gpt-live` (not 1.1), a standard voice automatic |
+| `gpt-live` or `gpt-live-1.1` with `temperature` or `vad_*`, or on a flow agent | Refused, nothing saved: `400 WORKFLOW_SETTINGS_MODEL_INVALID` when a `voice` comes with the model, `422 WORKFLOW_SETTINGS_UNSUPPORTED` when only the model is sent to an agent already on GPT Live |
 
-`POST /agents` takes a Gemini id or `null` only: choose `gpt-live` with a follow-up `PATCH`
-naming one of its voices.
+`POST /agents` takes a Gemini id or `null` only: choose a GPT Live model with a follow-up
+`PATCH` naming one of its voices.
 
 ---
 
