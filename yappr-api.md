@@ -139,6 +139,7 @@ apart under `retired` (`status` 410, `code` `ENDPOINT_RETIRED`, `endpoints`).
 | 401 | `MISSING_KEY` (nothing sent), `INVALID_KEY` (a key was sent and is not ours, or is revoked), `EXPIRED_KEY` — the key itself was not accepted | Fix the key. Even a `401` carries `X-RateLimit-*` (`Remaining` = `Limit`: nothing was counted). |
 | 402 | Billing — insufficient balance (`BILLING_ERROR`), no usable card when buying a number (`PAYMENT_METHOD_REQUIRED`, see **POST /phone-numbers/purchase**), or the workspace's own monthly spending limit is reached (`SPEND_BUDGET_REACHED`, see **PATCH /billing**) | Guide to billing setup, or raise the limit |
 | 403 | `INSUFFICIENT_SCOPE` — the key is fine but lacks a scope; the message names it. Also a resource in another workspace or a protected one | Widen the key in Settings → API keys, or use one that holds the scope. Never rotate on a `403`. |
+| 403 | `INTEGRATION_ROLE_REQUIRED` (a signed-in person) / `INTEGRATION_SCOPE_REQUIRED` (an API key): the request would turn on or widen a connected-app action that changes, cancels or sends, attach an account, or change an account, and the caller may not: a person who is not an owner or admin, or a key without `tool-connections:manage` that was created or rotated at or after the connected-apps release. `issues[]` names each account, action and job. Nothing was written | Say which job. Ask an owner or admin, or use a key that holds the scope (a rotated key is a new key and needs it too). Do not retry |
 | 404 | `AGENT_NOT_FOUND` — the agent in the path, or the `agent_id` a request names, is not in this workspace | The public API answers a missing agent this way, filters included: `agent_id` on `GET /calls`, `GET /calls/export` and `GET /shared-links` (an archived agent still filters). Another `404` code under `/agents/{id}` means the agent is there and something else is missing. Phone-number and carrier-number bodies answer it too, naming the field (`inbound_agent_id`, `outbound_agent_id`, `inbound_split.agent_id` or `outbound_split.agent_id`); a campaign body answers `400 CAMPAIGN_REQUEST_INVALID` with `agent_not_found` in `issues[]` instead; call requests keep `404 WORKFLOW_AGENT_UNAVAILABLE` for an agent that is archived or switched off (below). |
 | 429 | Rate limit or concurrent call limit | Wait and retry |
 | 500 | Server error | Retry once; if persistent, report |
@@ -1154,11 +1155,11 @@ changed, retry.
 | Endpoint | Scope | Contract |
 |---|---|---|
 | `GET /agents/:id/workflow` | `agents:read` | Canonical draft, original draft version, and separate published pointer. No mutation. |
-| `PUT /agents/:id/workflow` | `agents:update` | `{expected_version, document}`; compare-and-swap Save only. |
+| `PUT /agents/:id/workflow` | `agents:update` | `{expected_version, document}`; compare-and-swap Save only. Turning on or widening a connected-app action that changes, cancels or sends needs an owner or admin (a key: `tool-connections:manage`): `403 INTEGRATION_ROLE_REQUIRED` / `INTEGRATION_SCOPE_REQUIRED`, nothing written. Same for rebind, restore and publish (*Who may turn on what*). |
 | `POST /agents/:id/workflow/validate` | `agents:update` | `{expected_version}`; check the saved draft without saving or publishing. |
 | `POST /agents/:id/workflow/publish` | `agents:update` | `{expected_version}`; explicit publication after the canonical validator and freshness checks. |
 | `GET /agents/:id/workflow/versions` | `agents:read` | Immutable publication summaries, with optional numeric cursor. |
-| `GET /agents/:id/workflow/versions/{version_id}` | `agents:read` | One publication with its full `document`. `version_id` is `data[].id` from the list; an unknown or other agent's id is `404 WORKFLOW_NOT_FOUND`. |
+| `GET /agents/:id/workflow/versions/{version_id}` | `agents:read` | One publication with its full `document`, and `turns_on` (what restoring it would turn on or widen through connected apps). `version_id` is `data[].id` from the list; an unknown or other agent's id is `404 WORKFLOW_NOT_FOUND`. |
 | `POST /agents/:id/workflow/restore` | `agents:update` | `{version_id or version, expected_version, discard_draft}`; publishes an older version's document as a NEW version (roll forward, never rewrites history). `201` with the new revision and `settings_updated_at`. |
 | `POST /agents/:id/workflow/train` | `agents:update` + `calls:read` | `{call_id, retry?}`; teach the agent from one finished browser test call (below). `200` terminal, `202` still working: send the same request again after `retry_after_ms`. |
 | `GET /agents/:id/workflow/train?call_id=` | `agents:read` + `calls:read` | The run for that call, or `{"run": null}`. Read only. |
@@ -1731,22 +1732,29 @@ use it. Read the whole picture with one call before changing anything:
 
 **Scopes:** `agents:read`. Takes no query parameters (`400 AGENTS_QUERY_INVALID` names a stray
 one). `{engine: workflow_v1|legacy, draft_version, live_version, draft_has_changes, channels,
-data: [Entry]}`, everything for every step first (in the order it was added), then what only some
-steps use, then End call.
+strict_mode, steps_available, pending_risky?, removed_but_live?, data: [Entry]}`, everything for
+every step first (in the order it was added), then what only some steps use, then End call.
 `Entry = {id, kind: app|webhook|transfer|end_call, title, scope: agent|steps, status:
 live|not_live|building|reconnect_required|always_on, on_live_calls?, app?, app_name?,
-connection_id?, account_label?, tool_id?, actions: [Action], used_in: [{phase:
+connection_id?, account_label?, tool_id?, choices_to_check?, actions: [Action], used_in: [{phase:
 before|during|after, node_id, label}]}`. `status: live` means the published version gives it
 with these settings. `on_live_calls` (entries on every step only) means the published version
 gives that account or tool to every step, however it is set, so calls use it now: a removal
 that is saved but not published leaves it `true`.
 `Action = {action (app slug, null for a webhook or transfer), name, name_he?, binding_id, tool_id?,
-bindable? (apps), inputs: {<input>: source}, overrides: [{node_id, binding_id, inputs}]}`.
+bindable? (apps), reach?, subject?, job, steps, inputs: {<input>: source}, overrides: [{node_id,
+binding_id, inputs}]}`: `reach`, `subject` and `job` say what an app action can do, `steps` where it
+works (see *What an action can do* and *Limit an action to some steps* below).
 `id` is `i_<hex>` for an app and `tg_<hex>` for a webhook or transfer on every step (change both
 with `PATCH /agents/{id}/integrations/{id}`), a binding id for a `steps` entry (change it in the
 workflow document), or `end_call`. `inputs` uses the workflow's own source kinds — `literal`
 (Fixed), `request`/`stored` (From the call), `model` (the agent fills it; with `options`, it picks
-one: Choose from a list); `overrides` are conversation steps with their own sources. A
+one: Choose from a list); `overrides` are conversation steps with their own sources. An account is
+ONE entry (`scope: agent`) however many of its actions are limited to steps; an account whose actions
+are all limited is listed as `i_<8 hex of the account>`, which also works as `{integration_id}` on
+PATCH and DELETE. A limited action is not a separate `scope: steps` entry. `choices_to_check`
+(`{action, input, label}`) lists saved spreadsheet, channel or board ids to look at again after the
+account was signed in as another account. A
 previous-engine agent answers `engine: "legacy"` with its attached tools (a flow agent: the tools
 its steps use), read-only. `404 AGENT_NOT_FOUND`, `503 WORKFLOW_STORAGE_UNAVAILABLE` (retry).
 
@@ -1775,7 +1783,8 @@ drafting.
 | Google Sheets, Slack, WhatsApp and every other app | Nothing: name the actions |
 
 Looking up or listing other people's records, changing, cancelling, deleting and sending stay
-off until you name them in `actions`. Name them only when the person asks, after telling them
+off until you name them in `actions` (changing, cancelling, deleting and sending then need an owner or admin:
+see *Who may turn on what*). Name them only when the person asks, after telling them
 what each lets a caller do (listing calendar events, for one, lets any caller hear other
 people's bookings). To change or cancel something, also name the action that finds it (for a
 calendar: `GOOGLECALENDAR_EVENTS_LIST`, then `GOOGLECALENDAR_PATCH_EVENT` or
@@ -1796,11 +1805,134 @@ already has a tool for it; `GET /tool-apps/{app}/actions` never lists it, readin
 /tool-apps/{app}/actions/{action}` is `422 WORKFLOW_ACTION_BLOCKED`, and a new tool built on one
 fails with `error_code: action_blocked`.
 
+**What an action can do (`reach`).** `GET /tool-connections/{id}/actions` and both agent reads give
+every app action:
+
+| Field | Meaning |
+| --- | --- |
+| `reach` | `looks_up` (the business's own free time and setup), `looks_up_anyone` (any other read), `adds` (creates, adds, logs, drafts, books), `sends` (sends, replies, forwards, or an adding action that delivers to guests or attendees while that input is not set to Don't send; a draft never sends) or `changes` (updates, cancels, deletes, and every write Yappr does not know: unknown counts as the riskiest). Left out when what a call runs cannot be read: treat it as `changes`. |
+| `subject` | Whose records a broad read reads: `people` or `account`. |
+| `job` | `{id, name, name_he, order}`, the name the dashboard groups the action under, or `null` for "More actions". |
+| `inputs[].kind` | `whose`, `recipient`, `restricted` and `resource` are guarded (who a record belongs to, who is written to, a sender or other restricted value, which calendar, sheet or channel); `content` and `paging` are not. Every input of an action Yappr has not reviewed is guarded. |
+
+Tell the person the reach and the job in plain words ("looks up anyone's records", "changes or
+cancels what exists") and never call an action safe because you chose it. `GET
+/tool-connections/{id}/actions` also has `time_zone` (the workspace's, which calendar times are in).
+A WhatsApp send takes its sender number from `GET /tool-connections/{id}/options/whatsapp-senders`
+(`value` is Meta's numeric id, what `phone_number_id` takes; `label` is the number, `detail` the
+verified name; the input's `resource` is `whatsapp_sender`). Pick it from that list: a sender is a
+guarded input.
+
+**Who may turn on what.** Anyone with `agents:update` may give an agent an action that looks up the
+business's own free time and setup, or adds something new. Turning on or widening an action that
+`changes` or `sends` (an adding action that invites guests counts as sending) is for an owner or
+admin when a signed-in person asks (`403 INTEGRATION_ROLE_REQUIRED`), and for an API key with
+`tool-connections:manage` (`403 INTEGRATION_SCOPE_REQUIRED`). A key also needs
+`tool-connections:manage` to attach an account to an agent (a member may attach one for actions that
+look up and add only). `issues[]` names each account, action and job (`code`, `path`, `field`,
+`message`, `connection_id`, `action`, `job`) and nothing is written. **A key created or ROTATED at or
+after the connected-apps release needs the scope for this. A rotated key is a new key and does not
+inherit the old key's rights. Keys that existed before the release keep working as before, until they
+are rotated.** The same rule judges every route that can turn an action on:
+
+- `PUT /agents/{id}/workflow` (the canvas, the builder chat, Teach), `POST /agents/{id}/workflow/rebind`
+  and `POST /agents/{id}/workflow/restore`: judged against the saved draft (against the live version
+  when the draft already is the version a restore asks for).
+- `POST /agents/{id}/workflow/publish`: judged against the live version. A draft that would turn on
+  such an action, which is not live yet, is published only by an owner or admin or a key with the
+  scope, whoever wrote it into the draft (an owner who has not published, a restore, a copy, Teach). A
+  draft that holds nothing more than the live version, such as an instruction edit, is anyone's who
+  may edit. If the live version changes while the draft is being checked, the publish is `409
+  WORKFLOW_CONFLICT` with `issues[].code: live_version_changed` and nothing is published: read again and
+  retry.
+- `POST /agents/{id}/duplicate` when the source holds such an action: `403`, nothing copied. With
+  `fork_tools`, a caller without the right forks only the tools that repeat the source's own action.
+- `POST /tools` of an app tool (`workflow.kind: "app"`), `PATCH /tools/{id}` that moves an app tool to
+  another account or action or pins a guarded input to a more open value, `POST /tools/{id}/restore`
+  of an archived app tool that changes or sends, and `POST /tools/{id}/test` of such an action (or one
+  whose arguments fill a guarded input with a value the tool does not already fix).
+
+Widening is a new action or account, an input opened up towards "Agent decides", the action offered on
+another step or place, a condition dropped or changed, or Strict mode turned off over limited
+actions. Narrowing never is: switching an action off, taking a step away, removing a choice, adding a
+condition. A rule that cannot read the permissions or revisions it needs answers `503
+WORKFLOW_STORAGE_UNAVAILABLE` and changes nothing: a write is never allowed on a guess. Connecting,
+signing in again, replacing a key, renaming, disconnecting, removing and stopping a sign-in are for an
+owner or admin too (`403 INTEGRATION_ROLE_REQUIRED` for a member; a key is judged by
+`tool-connections:manage`). Cleaning up abandoned sign-ins stays open to members. Say the refusal to
+the person with its job, and offer to leave that job off.
+
+**Limit an action to some steps (needs Strict mode).** An item of `actions` may carry `steps`: `"all"`
+(the default) or 1 to 128 distinct conversation steps of the draft by `node_id`, listed as
+`steps_available: [{node_id, name, order}]` on both agent reads, in the order a call reaches them. The
+action is then offered on those steps only. A limit is enforced only in Strict mode, so while the
+draft's `strict_mode` is off send `strict_mode: true` in the same request. It turns Strict mode on in
+the draft and the answer says `turned_strict_on: true`; Strict mode changes how the agent moves between
+steps once it is published, so tell the person. Without it the write is `422
+INTEGRATION_STEPS_REQUIRE_STRICT` and nothing is written. `strict_mode: false`, `true` with no limited
+action in the request, and `strict_mode` with `tool_id` are refused. `422 INTEGRATION_STEPS_INVALID`
+(`issues[].path` `/actions/<slug>/steps`): an empty or repeated list, a step that is not a
+conversation step of the draft, or a step that runs its own settings for that action (remove those
+first). On PATCH a `steps` left out keeps the saved limit, an action left out of the list is switched
+off and leaves every step, `{inputs}` alone keeps every limit, and `"all"` moves a limited action back
+to every step (Strict mode stays on). A new action starts on every step, a new step of the agent gets
+no limited action, and deleting a step never moves one to another. Limiting is narrowing; moving an
+action that changes or sends to more steps, or to other steps, is widening (403 above). Over MCP the
+build tools `add_integration_to_agent` and `update_agent_integration` take action slugs only: a step
+limit and `strict_mode` go through the full workspace management tools `yappr_add_agent_integration`
+and `yappr_update_agent_integration` (Manage workspace permission), which take this body and answer a
+review first; repeat with `confirmed: true` and its `review_token` after the person approves.
+
+**What publishing turns on, and what is still live.** Both agent reads return `pending_risky`
+(`[{connection_id, app_name, jobs: [{id, name, name_he}]}]`: what publishing this draft would turn on
+or widen among changes, sends and looking up anyone's records, everything of that kind when the agent
+was never published) and `removed_but_live` (`[{integration_id, connection_id, app_name, label,
+jobs}]`: what live calls still have that the draft no longer does; `integration_id` is `null` when the
+app left the draft). `[]` means nothing. A field that is missing means it could not be told: treat it
+as unknown, never as nothing. They name accounts and jobs only. Say these jobs to the person before
+anyone publishes, and never publish just to make a change work. `GET
+/agents/{id}/workflow/versions/{version_id}` adds `turns_on` (same shape: what restoring that version
+would turn on or widen; `[]` for the live version, omitted when it cannot be read): read it and say it
+before a restore. Over MCP, `list_agent_integrations` names the first two `publishing_would_turn_on`
+and `removed_but_still_live`.
+
+**Saved, not live.** Every integration write answers `live`. `live: false` means the change is in the
+draft and calls are unchanged. The dashboard says "Saved, not live" for exactly these answers, with the
+reason (`not_live_reason`), what live calls can still use (`still_on_live_calls`) and a Publish now
+button that publishes only the draft that write saved. Say the same: never tell the person a change is
+done, removed or off for calls while `live` is `false`. To publish only what you saved, send that
+write's `draft_version` as `expected_version` to `POST /agents/{id}/workflow/publish`; if the agent
+changed since, it is `409 WORKFLOW_CONFLICT` and nothing is published.
+
+**Stop live calls using what you switched off (`stop_live_calls`).** A removal or switch-off that is
+saved but not published leaves live calls using the action. To take it off live calls now, send
+`stop_live_calls: true` (the PATCH body, with the full `actions` list; the DELETE query) after the
+person has been told. It takes what this write switched off out of the live version from the next
+call (a call in progress keeps what it has) and publishes nothing else, whatever `publish` says: the
+draft's other changes stay a draft. It never narrows a step limit or Strict mode on live; those go live
+only with a publish. A member may use it (it only removes); a key needs the scope of the write itself.
+It also works for an account that is not ready, when the request only takes actions off (each input
+sent exactly as saved). On PATCH it is ignored for a webhook or call transfer entry (`tg_...`). The
+answer adds:
+
+| Field | Meaning |
+| --- | --- |
+| `switched_off_live` | `true` only when the published version gave something this write removed and no longer does. Never `true` when there was nothing to take off. |
+| `live_also_off` | `[{connection_id, app_name, jobs}]`: accounts that are not ready cannot be compiled, so their actions were left out of the new live version too (kept in the draft). Calls cannot use them now. |
+| `live_blocked_by` | `[{connection_id, app_name, reason}]` when nothing was published: `used_by_step` (a step runs an action of an account that is not ready), `reconnecting` (a tool is being rebuilt), `sign_in` (the account needs signing in again; `connection_id` is `null`) or `other`. `switched_off_live` is `false`: say so. |
+| `still_used_elsewhere` | `[{action, name, where, node_id?}]`: switched-off actions something else of the agent still runs, so they stay there. `where` is `step`, `action_step`, `before` or `follow_up`. |
+
+Send the same request again after a lost answer: a repeated DELETE with `stop_live_calls` still takes
+the leftovers off live, and without it a repeat is `404 INTEGRATION_NOT_FOUND`. Over MCP,
+`update_agent_integration` and `remove_integration_from_agent` take `stop_live_calls: true` too: the
+first call answers a review that names the jobs that stop and changes nothing. Show it, and after the
+person approves call again with `confirmed: true` and the `review_token`.
+
 #### GET /tool-connections/{id}/actions
 
 **Scopes:** `tool-connections:read`. Every action of the account's app at the version its
 actions are built at, the safe set first: `{connection: {id, app, app_name, label, state}, version,
-truncated, defaults_final, prepared, data: [{action, name, name_he, description, effect: read|write|delete, default, essential, blocked?, ready, inputs}]}`.
+truncated, defaults_final, prepared, time_zone, data: [{action, name, name_he, description, effect: read|write|delete, default, essential, blocked?, ready, reach?, subject?, job, inputs}]}`.
 `default: true` is in the safe set (on when the app is added without naming actions);
 `essential: true` marks the app's main actions, on or off. An app Yappr has not reviewed has
 neither. A large app's list is read in the background the first time: `truncated: true` lists the
@@ -1841,16 +1973,22 @@ tools_count, live}]}` — check before disconnecting an account.
 #### GET /agents/{id}/integrations
 
 **Scopes:** `agents:read`. `{data: [Integration], draft_version, draft_has_changes,
+strict_mode, steps_available, pending_risky?, removed_but_live?,
 separate_action_tools: [{connection_id, app, count, switchable}]}`.
 `Integration = {id: "i_<account8>", app, app_name, connection: {id, label, state, ready},
-actions: [{action, name, name_he, description, effect, default}], status: live|not_live|
-building|reconnect_required}`.
+actions: [{action, name, name_he, description, effect, default, reach?, subject?, job, steps}],
+status: live|not_live|building|reconnect_required, on_live_calls?, choices_to_check?}`. One entry per
+account, however many of its actions are limited to steps; `on_live_calls` is there when some are:
+whether the published version gives the account any action.
 
 #### POST /agents/{id}/integrations
 
-**Scopes:** `agents:update`. Body `{connection_id, actions?: "default" | [slug], publish?: true,
-expected_version?, replace_action_tools?: false}`. `201 {integration, skipped_actions, draft_version, live,
-not_live_reason?, issues?, left_out_settings?, settings_updated_at?}`. `skipped_actions: [{action, reason, message}]`
+**Scopes:** `agents:update` (and `tool-connections:manage` for a key that turns on a changing or sending
+action or attaches an account: see *Who may turn on what*). Body `{connection_id, actions?: "default" |
+[slug | {action, inputs?, steps?}], strict_mode?: true, publish?: true, expected_version?,
+replace_action_tools?: false}`. `201 {integration, skipped_actions, draft_version, live,
+not_live_reason?, issues?, left_out_settings?, settings_updated_at?, strict_mode, steps_available,
+turned_strict_on?}`. `skipped_actions: [{action, reason, message}]`
 names each safe-set action the app cannot offer a voice agent (left out); `settings_updated_at` (when
 `live`) is the agent's new token for `PATCH /agents/{id}` `expected_updated_at`. Saves the draft (one binding per action, on every conversation
 step) and publishes in the same request when the draft had no other unpublished change.
@@ -1873,7 +2011,10 @@ Refusals: `404 AGENT_NOT_FOUND | TOOL_CONNECTION_NOT_FOUND`, `409 INTEGRATION_AL
 TOOL_CONNECTION_NOT_READY` (reconnect) `| INTEGRATION_ACTION_UNKNOWN | INTEGRATION_ACTION_UNAVAILABLE`
 (each at `/actions/<n>`) `| INPUT_SOURCE_INVALID` (each bad source by path) `| INTEGRATION_LIMIT |
 INTEGRATION_SWITCH_UNAVAILABLE` (nothing to replace, or separate tools that run a blocked
-action), `403 WORKFLOW_ACTOR_DENIED` (key needs `tools:create`) `| WORKFLOW_ENVIRONMENT_MISMATCH`.
+action), `403 WORKFLOW_ACTOR_DENIED` (key needs `tools:create`) `| WORKFLOW_ENVIRONMENT_MISMATCH |
+INTEGRATION_ROLE_REQUIRED | INTEGRATION_SCOPE_REQUIRED` (nothing written, though the account's actions
+may have been made ready), `422 INTEGRATION_STEPS_REQUIRE_STRICT | INTEGRATION_STEPS_INVALID`,
+`503 WORKFLOW_STORAGE_UNAVAILABLE` (the permissions could not be read: nothing saved, send it again).
 Two more refusals to handle, nothing saved for either:
 - `422 INTEGRATION_ACTIONS_REQUIRED`: the app switches nothing on and you named no action.
   `issues[]` entries with `code: "INTEGRATION_ACTION_OFFERED"` and a message such as
@@ -1886,22 +2027,28 @@ Two more refusals to handle, nothing saved for either:
 
 #### PATCH /agents/{id}/integrations/{integration_id}
 
-**Scopes:** `agents:update`. Body `{actions: "default" | [slug], publish?, expected_version?}`.
-Replaces the action list; kept actions keep their binding. `"default"` is the safe set: it
+**Scopes:** `agents:update` (a key also needs `tool-connections:manage` to turn on or widen a changing
+or sending action). Body `{actions: "default" | [slug | {action, inputs?, steps?}], strict_mode?: true,
+stop_live_calls?: true, publish?, expected_version?}`, or `{inputs}` alone.
+Replaces the action list; kept actions keep their binding. Switching an action off, taking a step
+away and removing a choice are never refused; turning on or widening an action that changes or sends
+is `403 INTEGRATION_ROLE_REQUIRED` / `INTEGRATION_SCOPE_REQUIRED`. `"default"` is the safe set: it
 replaces what is on, so it can switch actions off. Same answer (`200`), publish rule and
 refusals, plus `404 INTEGRATION_NOT_FOUND`. An action the integration already has that is never
 given stays as it is until you leave it out; changing what it is sent is the same
 `INTEGRATION_ACTION_BLOCKED` (`issues[]` names each input), and sending its current source is
 accepted. With `live: false` and actions switched off, `still_on_live_calls` names the ones
-live calls can still use.
+live calls can still use; `stop_live_calls` takes them off live (see above).
 
 #### DELETE /agents/{id}/integrations/{integration_id}
 
-**Scopes:** `agents:update`. Query `publish` (default true), `expected_version`. `200 {removed:
-true, draft_version, live, not_live_reason?, still_on_live_calls?, settings_updated_at?}`. The
-account stays connected. With `live: false` the removal is only in the draft: calls still use
+**Scopes:** `agents:update`. Query `publish` (default true), `expected_version`, `stop_live_calls`.
+`200 {removed: true, draft_version, live, not_live_reason?, still_on_live_calls?, settings_updated_at?,
+switched_off_live?, live_also_off?, live_blocked_by?, still_used_elsewhere?}`. The
+account stays connected. It also takes off every step the account's actions were limited to. With
+`live: false` the removal is only in the draft: calls still use
 what `still_on_live_calls` names (the actions, or for a webhook or transfer its tool id) until
-you publish.
+you publish, or until you send `stop_live_calls=true` (see above; a member may).
 
 In the workflow document the integration is `integrations: [{id, connection_id, app, actions:
 [{action, binding_id}]}]`; a save puts every integration binding on every conversation step.
@@ -1944,7 +2091,7 @@ Which calendar is a **Fixed** setting, never prompt text: do not paste calendar 
   /tool-connections/{id}/reconnect`). `429 RESOURCE_OPTIONS_BUSY` + `Retry-After`. `503
   RESOURCE_OPTIONS_PROVIDER_UNAVAILABLE` (Google did not answer; `Retry-After: 30`, and asking after
   that reads again) / `RESOURCE_OPTIONS_UNAVAILABLE` (our side; `Retry-After`): retry later, or take
-  the id from the user. `422 RESOURCE_UNSUPPORTED` (not Google Calendar). `primary` is the
+  the id from the user. `422 RESOURCE_UNSUPPORTED` (another resource, or an account that is not Google Calendar or WhatsApp). `primary` is the
   account's main calendar and the default of every calendar input, so a failed listing never blocks
   you.
 - **Set them on a grant.** POST / PATCH `actions` items may be `{"action": slug, "inputs":
@@ -8295,7 +8442,7 @@ member can reach in the dashboard has a public endpoint behind it.
 | PUT /agents/:id/workflow, POST /agents/:id/workflow/validate \| /publish \| /rebind \| /restore \| /train | `agents:update` |
 | POST /agents/:id/duplicate | `agents:create` |
 | GET /agents/:id/integrations, GET /agents/:id/tools-and-integrations | `agents:read` |
-| POST /agents/:id/integrations, PATCH/DELETE /agents/:id/integrations/:integration_id | `agents:update` |
+| POST /agents/:id/integrations, PATCH/DELETE /agents/:id/integrations/:integration_id | `agents:update`, plus `tool-connections:manage` for a key that turns on a changing or sending action or attaches an account (a key created or rotated at or after the connected-apps release; keys from before keep working as before) |
 | GET /tools (list/get) | `tools:read` |
 | POST /tools (create) | `tools:create` |
 | PATCH /tools/:id | `tools:update` |
@@ -8371,7 +8518,7 @@ member can reach in the dashboard has a public endpoint behind it.
 | POST /agents/:id/flow/restore | `agents:update` |
 | GET /tool-apps, /tool-apps/connection-options | `tools:read` |
 | GET /tool-connections, /tool-connection-auth-attempts/:id, /tool-connections/attempts/:id | `tool-connections:read` |
-| POST /tool-connections, /tool-connections/:id/reconnect | `tool-connections:manage` |
+| POST /tool-connections, /tool-connections/:id/reconnect, PATCH /tool-connections/:id (rename) | `tool-connections:manage` (a signed-in person must be an owner or admin) |
 | DELETE /tool-connections/:id | `tool-connections:manage` |
 | POST /tool-connections/:id/remove | `tool-connections:manage` |
 | POST /tool-connections/cleanup | `tool-connections:manage` |
@@ -8477,19 +8624,32 @@ Connection control is available on deployments that enable the workspace connect
 | Endpoint | Scope | Contract |
 | --- | --- | --- |
 | `GET /tool-apps/connection-options` | `tools:read` | Authentication-configured app slugs/names; discovery is `GET /tool-apps`, neither executes an action. |
-| `GET /tool-connections` | `tool-connections:read` | Safe company metadata, 50 records/page, opaque `next_cursor`. Pass the cursor unchanged; it binds company and environment. `?state=` (one record state, or `removed`) and `?toolkit=` (one slug from `GET /tool-apps/connection-options`) narrow it; anything else in the query string is `400 CONNECTION_INVALID`. |
+| `GET /tool-connections` | `tool-connections:read` | Safe company metadata, 50 records/page, opaque `next_cursor`. Pass the cursor unchanged; it binds company and environment. `?state=` (one record state, or `removed`) and `?toolkit=` (one slug from `GET /tool-apps/connection-options`) narrow it; anything else in the query string is `400 CONNECTION_INVALID`. Each record has `provider_identity` (the address or name the account is signed in as, lower case, read from the app when the sign-in finished: Google Calendar, Gmail, Outlook and Calendly today; `null` when it could not be read), `account_changed_at` (when a different account last replaced it, else `null`) and `open_attempt`. Two accounts of one app: tell them apart by `label` and `provider_identity`. |
 | `GET /tool-connections/{id}` | `tool-connections:read` | Exact account status, with server checks coalesced for 15 seconds. |
-| `POST /tool-connections` | `tool-connections:manage` | Body `{ "toolkit": "gmail", "label": "Team mailbox", "locale": "en" }`; returns `201 {connection, attempt, handoff_url}`. Hosted OAuth only; no provider ownership fields or manual secrets accepted here. |
+| `POST /tool-connections` | `tool-connections:manage` | Body `{ "toolkit": "gmail", "label": "Team mailbox", "locale": "en" }` (`label` and `locale` optional); returns `201 {connection, attempt, handoff_url}`. Hosted OAuth only; no provider ownership fields or manual secrets accepted here. |
 | `GET /tool-connection-auth-attempts/{id}` | `tool-connections:read` | Exact local attempt plus safe connection state. Never infer success from list differences or browser messages. |
 | `GET /tool-connections/attempts/{id}` | `tool-connections:read` | The same read under the path the attempt is cancelled at; both answer the same. Takes the attempt id, not the connection id, and no query parameters (`400 CONNECTION_INVALID`). |
-| `POST /tool-connections/{id}/reconnect` | `tool-connections:manage` | Body `{ "mode": "replace", "locale": "en" }`; returns a fresh one-time human handoff. For an app connected with a key (`connect.kind: "credentials"`) the link opens the page that asks a person for the new key and replaces it in place at once, with no undo: same connection id, label and bindings, `binding_revision` and `authorization_epoch` each +1. Same-account reauthorization is not yet exposed. |
+| `PATCH /tool-connections/{id}` | `tool-connections:manage` | Body `{ "label": "Front desk calendar" }`: renames the account (1 to 200 characters) and changes nothing else: no binding, tool or run moves. |
+| `POST /tool-connections/{id}/reconnect` | `tool-connections:manage` | Body `{ "mode": "replace", "locale": "en" }` (plus `accept_identity` to accept another account, see *Another account signed in*); returns a fresh one-time human handoff. For an app connected with a key (`connect.kind: "credentials"`) the link opens the page that asks a person for the new key and replaces it in place at once, with no undo: same connection id, label and bindings, `binding_revision` and `authorization_epoch` each +1. Same-account reauthorization is not yet exposed. |
 | `DELETE /tool-connections/{id}` | `tool-connections:manage` | Returns `202 {connection}` after immediate local denial; removal at the connected-app service and manual revocation in the provider account may still be outstanding. Repeated requests do not advance the authorization epoch again. |
 | `POST /tool-connections/{id}/remove` | `tool-connections:manage` | Takes a record that is **already disconnected** off the list. `200 {connection}`; repeating it is safe. Not a delete: nothing is disconnected, revoked or erased. |
 | `POST /tool-connections/cleanup` | `tool-connections:manage` | No body (or `{}`), no query. Disconnects and takes off the list every connection in the workspace that never had an account and has no sign-in open. `200 {"removed": n}`. Always the whole workspace. |
 | `POST /tool-connections/attempts/{id}/cancel` | `tool-connections:manage` | Cancels an authorization attempt nobody is going to open. Use the `attempt.id` a create or reconnect returned, not the connection id. |
 
-`POST /tool-connections` requires both `toolkit` and `label` — omitting `label` is
-`400 CONNECTION_INVALID`. `toolkit` must be a `slug` from
+**Who may.** Connecting, signing in again, replacing a key, renaming, disconnecting, removing and
+stopping a sign-in are for an owner or admin of the workspace: any other signed-in member is
+`403 INTEGRATION_ROLE_REQUIRED` and nothing changes. A key is judged by scope: one created or
+rotated at or after the connected-apps release needs `tool-connections:manage` for all of these (a
+rotated key is a new key); keys from before keep working as before. Cleaning up abandoned sign-ins
+(`POST /tool-connections/cleanup`) stays open to members. Hand the person who is allowed the
+`handoff_url`, and say which role is needed.
+
+`POST /tool-connections` requires `toolkit`. `label` is optional: left out, the connection is named
+after the app (`Google Calendar`, then `Google Calendar 2`) and the caller's own never-finished
+connection of that app is continued instead of making another (its unopened link stops working; one
+a person is in the middle of is `409 CONNECTION_ATTEMPT_OPEN`). A request with a `label` always makes
+a new record: send one when a person must tell two accounts of one app apart. Any other missing
+field is `400 CONNECTION_INVALID`. `toolkit` must be a `slug` from
 `GET /tool-apps/connection-options`, which is a *different, shorter* list than
 `GET /tool-apps`; anything else is `409 CONNECTION_APP_UNAVAILABLE`. If connection
 options returns `{"data": []}`, nothing can be connected in that workspace yet and every
@@ -8512,7 +8672,23 @@ refusal is fixed by retrying: pick another app. The list refreshes once a day.
 an optional `locale` — a reconnect without it (or with any other `mode`) is
 `400 CONNECTION_REPLACEMENT_REQUIRED`, and nothing starts. Replace is the only mode: the
 person who opens the handoff signs in again, and the account they choose becomes the
-connection's account.
+connection's account, unless it is a different account than the connection had (next).
+
+**Another account signed in.** When a sign-in finishes, Yappr reads which account it was
+(`provider_identity`). A sign-in again that finishes as a DIFFERENT account ends `failed` with
+`error_code: "AUTH_IDENTITY_CHANGED"` and `identity: {previous, current}` on the attempt (`GET
+/tool-connections/attempts/{id}`; `current` is shown to an owner, an admin or a key with
+`tool-connections:manage`); the connection keeps the account it had. To accept the other one, send
+the same reconnect with `accept_identity` set to the exact `identity.current`:
+`{"mode": "replace", "accept_identity": "<identity.current>"}`. It is recorded on that one new
+attempt before the link is answered (lower case compared), it accepts only that address or the old
+one, and it is not a standing permission. `identity.current: null` means the new account could not be
+read: there is nothing to accept, so sign in again or keep the account. `AUTH_ACCOUNT_MISMATCH` also
+ends an attempt `failed`. An app with no identity read (anything but Google Calendar, Gmail, Outlook
+and Calendly) compares nothing and refuses nothing. `accept_identity` that is not text is `400
+CONNECTION_INVALID`. Success is only `attempt.status: "completed"`. After an accepted change the account's `account_changed_at` is set and every agent that
+uses it lists `choices_to_check` (`{action, input, label}`) on the app's entry: saved spreadsheet,
+channel and board ids to look at again with the person (a saved calendar is re-read when chosen).
 
 **Replacing the key of a key app.** `POST /tool-connections/{id}/reconnect {"mode":"replace"}`
 works the same for an app whose `GET /tool-apps/connection-options` entry has
@@ -8539,8 +8715,9 @@ deleted, so the customer revokes the old key in the app. Read
 `POST /tool-connections/{id}/check`) once it has run.
 
 **Reconnecting beside an open sign-in.** A connection holds one open sign-in at a time, and
-every connection read carries it as `open_attempt` — `{id, status, expires_at}`, whoever
-started it, or `null` — beside `app_name`, the app's display name ("Google Calendar") for
+every connection read carries it as `open_attempt`, `{id, status, expires_at, mine,
+by_user_id?}` (whoever started it) or `null` (`mine`: the caller started it; `by_user_id`: the member
+who did, never for a key), beside `app_name`, the app's display name ("Google Calendar") for
 its `toolkit` slug. A reconnect replaces a sign-in nobody has opened yet
 (`open_attempt.status: "pending_human"`) and answers `201` with the new `handoff_url`. If a
 person is in the middle of one, it answers `409 CONNECTION_ATTEMPT_OPEN` with
@@ -8548,9 +8725,9 @@ person is in the middle of one, it answers `409 CONNECTION_ATTEMPT_OPEN` with
 `POST /tool-connections/attempts/{attempt.id}/cancel` and reconnect again. It is not an
 outage — do not retry it blindly.
 
-Give the handoff privately to the intended authorized human, who signs in to Yappr, reviews the target workspace and label, and explicitly claims the browser-bound attempt before receiving the app authorization link. The API key initiator and consenting human are separate identities — a key-started handoff may be claimed by any member of the workspace it is scoped to; a dashboard-started one stays with whoever started it. Treat the URL fragment as a temporary capability: present it only for this consent step; do not log it, persist it in workflow/call data, or include it in voice-agent prompts. Account records belong to the company, not the human who completed consent. Several labeled accounts per app are supported.
+Give the handoff privately to the intended owner or admin, who signs in to Yappr, reviews the target workspace and label, and explicitly claims the browser-bound attempt before receiving the app authorization link. The API key initiator and consenting human are separate identities: a key-started handoff may be claimed by any owner or admin of the workspace it is scoped to (a plain member who opens it is refused `403 INTEGRATION_ROLE_REQUIRED`); a dashboard-started one stays with whoever started it. Treat the URL fragment as a temporary capability: present it only for this consent step; do not log it, persist it in workflow/call data, or include it in voice-agent prompts. Account records belong to the company, not the human who completed consent. Several labeled accounts per app are supported.
 
-Poll the exact attempt with increasing intervals, bounded by `expires_at`. Stop on `completed`, `failed`, `expired`, `cancelled`, or `reconciliation_required`. An attempt's `error_code` says why it ended: `AUTH_SUPERSEDED` (`cancelled`) = a reconnect replaced it before anyone opened its link — use the attempt the reconnect returned. An ambiguous/lost callback exchange must never be redeemed again automatically. `completed` refers to authorization processing; `connection.state` must independently be `ready` before actions can use it. Other states are `disconnected`, `connecting`, `verifying`, `reconnect_required`, and `degraded`.
+Poll the exact attempt with increasing intervals, bounded by `expires_at`. Stop on `completed`, `failed`, `expired`, `cancelled`, or `reconciliation_required`. An attempt's `error_code` says why it ended: `AUTH_SUPERSEDED` (`cancelled`) = a reconnect replaced it before anyone opened its link, so use the attempt the reconnect returned; `AUTH_IDENTITY_CHANGED` (`failed`) = a different account signed in (see *Another account signed in*). An ambiguous/lost callback exchange must never be redeemed again automatically. `completed` refers to authorization processing; `connection.state` must independently be `ready` before actions can use it. Other states are `disconnected`, `connecting`, `verifying`, `reconnect_required`, and `degraded`.
 
 **Cancelling a stuck attempt.** `POST /tool-connections/attempts/{id}/cancel` frees the
 slot an unfinished attempt holds against the ten-open-attempts-per-key limit below —
