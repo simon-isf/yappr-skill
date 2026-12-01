@@ -229,7 +229,7 @@ before-call or follow-up step, an `action` node or a sequence step:
 
 Discover apps with `GET /tool-apps`, resolve an explicit dated action version, and read
 its complete input/output schemas and eligibility before creating an app tool. Bind a
-ready, explicitly labeled company account and only supported typed fixed fields. A
+ready company account and only supported typed fixed fields. A
 catalog listing does not prove authorization or supported execution semantics. Use
 `GET /tool-apps/connection-options` for authentication-ready choices; send an expiring
 connection handoff only to the intended human, never into voice prompts or call logs.
@@ -1231,7 +1231,7 @@ same idea.
 
 ### Step 1B.3 — Connect a calendar or mailbox (if scheduling or email is involved)
 
-For deployments with workspace connected accounts enabled, use the **Connected accounts** journey in [`yappr-api.md`](yappr-api.md). Discover configured apps with `GET /tool-apps/connection-options`, create an explicitly labeled account with `POST /tool-connections`, and give the expiring Yappr handoff to an authorized human. An API key cannot provide OAuth consent. Poll the exact returned auth-attempt ID with bounded backoff; `completed` authorization is distinct from `connection.state: ready`. Keep provider IDs, OAuth state and handoff capabilities out of tools, prompts, call history and logs. Replacement is explicit and applies to future bindings; disconnect blocks new actions without pretending to revoke every provider grant.
+For deployments with workspace connected accounts enabled, use the **Connected accounts** journey in [`yappr-api.md`](yappr-api.md). Discover configured apps with `GET /tool-apps/connection-options`, start the connection with `POST /tool-connections` (`label` is optional: left out, the account is named after the app), and give the expiring Yappr handoff to an owner or admin of the workspace. Connecting, signing in again, replacing a key, renaming and disconnecting are for owners and admins: a plain member is `403 INTEGRATION_ROLE_REQUIRED`, and a key created or rotated at or after the connected-apps release needs `tool-connections:manage` (`403 INTEGRATION_SCOPE_REQUIRED`). An API key cannot provide OAuth consent. Poll the exact returned auth-attempt ID with bounded backoff; `completed` authorization is distinct from `connection.state: ready`. Keep provider IDs, OAuth state and handoff capabilities out of tools, prompts, call history and logs. Replacement is explicit and applies to future bindings; disconnect blocks new actions without pretending to revoke every provider grant.
 
 **Connecting an app is two steps.** `POST /tool-connections` answers **201** with
 `connection`, `attempt` (a `tool-connection-auth-attempt`) and a `handoff_url` — the 201
@@ -1257,7 +1257,19 @@ need to replace the account instead; without `"mode": "replace"` it is
 one a person is in the middle of answers `409 CONNECTION_ATTEMPT_OPEN` naming it
 (`attempt.id`) — let it finish, or cancel it and reconnect. Every connection shows the
 sign-in still open on it as `open_attempt` (or `null`), and `app_name` is the app's display
-name ("Google Calendar") beside the `toolkit` slug.
+name ("Google Calendar") beside the `toolkit` slug. Each account also shows `provider_identity`
+(the address it is signed in as, lower case, or `null`): with two accounts of one app, tell them
+apart by `label` and `provider_identity`.
+
+**A different account signed in.** A sign-in again that finishes as another account than the
+connection had ends `failed` with `error_code: "AUTH_IDENTITY_CHANGED"` and
+`identity: {previous, current}` on the attempt; the connection keeps the account it had. Tell the
+person which two addresses, and accept the change only if they say it is intended:
+`POST /tool-connections/{id}/reconnect {"mode":"replace","accept_identity":"<identity.current>"}`
+(exactly that string; `current: null` means the new account could not be read, so there is nothing to
+accept). After an accepted change the agents that use the account list `choices_to_check`: saved
+sheet, channel or board ids to look at again with the person. Details: *Another account signed in*
+in `yappr-api.md`.
 
 **Replacing the key of an app that is connected with a key** (`GET /tool-apps/connection-options`
 shows `connect.kind: "credentials"` for it: Mapbox, Pipedrive and the like). The key is never
@@ -1330,8 +1342,8 @@ step of the conversation, or only on the steps of the workflow that use it.
 The user says "give this agent my Google Calendar" (or Gmail, HubSpot, any connected app):
 
 1. `GET /tool-connections?toolkit=googlecalendar&state=ready` — pick the account. One ready
-   account: use it. Several: ask which (by `label`). None: connect one first (Step 1B.3 above;
-   a person signs in, you never ask for a password or key). `POST /tool-connections/{id}/check`
+   account: use it. Several: ask which (by `label` and `provider_identity`). None: connect one first
+   (Step 1B.3 above; an owner or admin signs in, you never ask for a password or key). `POST /tool-connections/{id}/check`
    shows whether the account actually works: `ready` only means it is signed in.
 2. `GET /tool-connections/{id}/actions` shows what the agent can do: `default: true` rows switch
    on by themselves (the safe set), `essential: true` rows are the app's main actions.
@@ -1344,6 +1356,12 @@ The user says "give this agent my Google Calendar" (or Gmail, HubSpot, any conne
    them what each lets a caller do (listing calendar events lets any caller hear other people's
    bookings). To change or cancel a booking, also name the action that finds it (calendar:
    `GOOGLECALENDAR_EVENTS_LIST`, then `GOOGLECALENDAR_PATCH_EVENT` or `GOOGLECALENDAR_DELETE_EVENT`).
+   Say each action's `reach` and `job` (from `GET /tool-connections/{id}/actions`) in plain words
+   ("looks up anyone's records", "changes or cancels what exists", "sends something to someone") and
+   never call an action safe because you chose it. Turning on an action that changes, cancels or sends
+   is for an owner or admin, or a key with `tool-connections:manage`: the refusal is
+   `403 INTEGRATION_ROLE_REQUIRED` or `INTEGRATION_SCOPE_REQUIRED`, `issues[]` names the job, and
+   nothing is written. Say which job and who can, offer to leave it off, and do not retry.
    - `422 INTEGRATION_ACTIONS_REQUIRED`: the app switches nothing on. Read the
      `INTEGRATION_ACTION_OFFERED` issues, ask the person what the agent may do, and send those
      names in `actions`. `INTEGRATION_ACTION_UNKNOWN` lists them too.
@@ -1352,7 +1370,8 @@ The user says "give this agent my Google Calendar" (or Gmail, HubSpot, any conne
      data). Leave it out.
 4. Settings. Calendar: `GET /tool-connections/{id}/options/calendars`, then fix the chosen one
    with a Fixed source (`{"kind": "literal", ...}`, see *Action inputs* in `yappr-api.md`);
-   `primary` is the main calendar. Sheets, monday.com, Slack and Calendly: send the spreadsheet
+   `primary` is the main calendar. WhatsApp: pick the sender number from
+   `GET /tool-connections/{id}/options/whatsapp-senders`, never from text you read. Sheets, monday.com, Slack and Calendly: send the spreadsheet
    and sheet, board, channel or meeting type on each action in `actions`
    (`{"action": "<slug>", "inputs": {...}}`). Without it the write is saved but not published
    (`inputs_missing`). Guests, copies and sender addresses are not sent by a newly added action until you set
@@ -1361,17 +1380,39 @@ The user says "give this agent my Google Calendar" (or Gmail, HubSpot, any conne
    changed. `not_live_reason` says why and what fixes it: usually publish with
    `POST /agents/{id}/workflow/publish`; `inputs_missing`: set the input named in `issues`;
    `settings_left_out`: switch that action off, or publish to use it without that limit. Never
-   tell the person a change is live when `live` is `false`. `503` with `Retry-After`: the app's
+   tell the person a change is live when `live` is `false`: that is "Saved, not live" (the dashboard
+   says it too). The draft holds the change and calls are unchanged. `503` with `Retry-After`: the app's
    actions were still being prepared; send the same request again. The check and the calendar
    list may answer `202`: wait `Retry-After` and send the same request again.
 6. Tell the agent in its instructions when to use the app ("check free time before offering a
    slot; never book without the caller's yes"). The functions themselves are added for you, and
    the sheet, board or channel is set on the action, not in the instructions. Then have the
    person try one test call.
+7. Only on some steps: an action can be limited to chosen conversation steps with
+   `{"action": "<slug>", "steps": ["<node_id>", ...]}` (the ids are `steps_available` on
+   `GET /agents/{id}/integrations`). That needs Strict mode. While the draft's `strict_mode` is off,
+   send `strict_mode: true` in the same request, tell the person Strict mode turns on, and read
+   `turned_strict_on` in the answer; without it the write is `422 INTEGRATION_STEPS_REQUIRE_STRICT`
+   and nothing is saved. Over MCP, `add_integration_to_agent` and `update_agent_integration` take
+   action slugs only: a step limit goes through `yappr_add_agent_integration` and
+   `yappr_update_agent_integration` (they answer a review first; repeat with `confirmed: true` and the
+   `review_token` after the person approves).
+8. Before anyone publishes, read back `GET /agents/{id}/integrations` and tell the person
+   `pending_risky` (what publishing would turn on or widen: changing, cancelling, sending, looking up
+   anyone's records) and `removed_but_live` (what live calls still have that the draft removed). A
+   missing field means unknown, not nothing. Over MCP they are `publishing_would_turn_on` and
+   `removed_but_still_live` in `list_agent_integrations`. Never publish just to make a change work.
 
 Change the actions later with `PATCH /agents/{id}/integrations/{integration_id}`, remove with
 `DELETE`. A removal or switch-off that answers `live: false` is only in the draft: calls can
-still use what `still_on_live_calls` names until you publish. An agent with separate per-action
+still use what `still_on_live_calls` names until you publish. To take it off live calls now, tell
+the person first, then send `stop_live_calls: true` (the PATCH body with the full `actions` list, or
+`DELETE ...?stop_live_calls=true`). It takes effect from the next call (a call in progress keeps what
+it has) and publishes nothing else. Read the answer: `switched_off_live: true` means it reached live
+calls; `live_blocked_by` and `still_used_elsewhere` say why something did not, and `live_also_off`
+names accounts left out because calls cannot use them. Say so when it did not. Over MCP,
+`update_agent_integration` and `remove_integration_from_agent` take `stop_live_calls` after a review
+the person approves. An agent with separate per-action
 tools for the account shows them in `separate_action_tools`; `replace_action_tools: true` on the
 POST swaps them when `switchable`. Previous-engine agents answer `422 AGENT_ENGINE_UNSUPPORTED`.
 
