@@ -1367,6 +1367,14 @@ version that drops the requirement is refused (`consent_removed`) unless the pub
 `"acknowledge_consent_removal": true`; never send it just to get past the refusal. Compiler level
 `1.12.0` (`consent_reader_unavailable` until the voice engine runs it).
 
+Optional `"run_on_yes": true` inside `consent` (off by default, compiler level `1.13.0`): a live model sometimes
+hears a yes and does nothing. When the caller's first answer to the question ends and the agent has said and called
+nothing for about two seconds, the platform checks the same audio the same way, runs the step on a pass and tells
+the agent the result. Anything the agent says or calls first, or the caller saying more, leaves it to the agent. The
+step that asks may then lead to only one step that needs a yes (`consent_run_ambiguous`). Tell the agent in its
+instructions not to ask again when it is told the platform already ran the step, and to read the whole summary again
+if it was interrupted before the question.
+
 **Check / publish refusals.** `422 WORKFLOW_VALIDATION_FAILED` returns `issues[]`, each
 with `code`, `path` and `message`. An issue that belongs to one conversation step also
 carries `node_id` (that step's `conversation.nodes[].id`) and `label` (its label in the
