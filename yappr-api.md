@@ -1159,7 +1159,7 @@ changed, retry.
 | `GET /agents/:id/workflow` | `agents:read` | Canonical draft, original draft version, and separate published pointer. No mutation. |
 | `PUT /agents/:id/workflow` | `agents:update` | `{expected_version, document}`; compare-and-swap Save only. Turning on or widening a connected-app action that changes, cancels or sends needs an owner or admin (a key: `tool-connections:manage`): `403 INTEGRATION_ROLE_REQUIRED` / `INTEGRATION_SCOPE_REQUIRED`, nothing written. Same for rebind, restore and publish (*Who may turn on what*). |
 | `POST /agents/:id/workflow/validate` | `agents:update` | `{expected_version}`; check the saved draft without saving or publishing. |
-| `POST /agents/:id/workflow/publish` | `agents:update` | `{expected_version}`; explicit publication after the canonical validator and freshness checks. |
+| `POST /agents/:id/workflow/publish` | `agents:update` | `{expected_version, acknowledge_consent_removal?}`; explicit publication after the canonical validator and freshness checks. |
 | `GET /agents/:id/workflow/versions` | `agents:read` | Immutable publication summaries, with optional numeric cursor. |
 | `GET /agents/:id/workflow/versions/{version_id}` | `agents:read` | One publication with its full `document`, and `turns_on` (what restoring it would turn on or widen through connected apps). `version_id` is `data[].id` from the list; an unknown or other agent's id is `404 WORKFLOW_NOT_FOUND`. |
 | `POST /agents/:id/workflow/restore` | `agents:update` | `{version_id or version, expected_version, discard_draft}`; publishes an older version's document as a NEW version (roll forward, never rewrites history). `201` with the new revision and `settings_updated_at`. |
@@ -1348,6 +1348,24 @@ line for a tool that usually takes over 6 s. A `hold_line` on an action step rep
 is no field to switch the default off or to change its words for a tool a conversation step
 offers. Nothing to write for it: do not add a "say one moment before calling the tool" rule to
 the prompt, the call already does.
+
+**A step that runs only after the caller says yes (`consent`).** Use it for anything that must not
+happen unasked (a booking, an order, a cancellation): a prompt rule does not hold when the agent
+mishears. `{"id":"book","type":"action","label":"Book","binding_id":"confirm","consent":{"kind":"spoken_yes","question":"Shall I book the table?"}}`.
+The platform judges the caller's own audio (two transcribers, Hebrew or English, fixed word rule);
+a no, a wait, silence, an unclear answer or a failure sends nothing. The yes may begin over the last
+half second of the question (only after its end when the same turn asked something else first), and
+anything said after it that is not agreement or thanks sends nothing: end the read-back with the
+question alone, no "is that right?" before it. Strict mode only. Author rules
+(Check refuses otherwise): the question is one sentence ending in `?` with no yes or no word and no
+`{{...}}`; every step with a route into this one quotes it word for word in `instructions` (tell the
+agent to ask it as its own last sentence); only conversation routes lead in (no result or global
+routes, not the entry step); the binding has no agent-filled input; not a transfer; the same tool is
+used nowhere else, retry steps included (send a failure back to a step that asks again). Codes
+`consent_*`. Needs a call with audio: simulations and tool tests never run the step. Publishing a
+version that drops the requirement is refused (`consent_removed`) unless the publish body carries
+`"acknowledge_consent_removal": true`; never send it just to get past the refusal. Compiler level
+`1.12.0` (`consent_reader_unavailable` until the voice engine runs it).
 
 **Check / publish refusals.** `422 WORKFLOW_VALIDATION_FAILED` returns `issues[]`, each
 with `code`, `path` and `message`. An issue that belongs to one conversation step also
