@@ -3350,6 +3350,8 @@ Adapt language for non-technical users:
 | Sales / outbound | Yael, Anat | Gil, Nir |
 | Medical / professional | Avigail, Tamar | Yosef, Shlomo |
 
+These voices serve all three Gemini models: `gemini-3.1-flash-live`, `gemini-3.8-live` and `gemini-4-live` (Gemini 4 Live). Pin one with the agent's `model`; automatic never selects `gemini-4-live`. See `yappr-api.md` → Voice Models.
+
 **Standard catalog (30 voices; the eight expressive voices of `gpt-live` and `gpt-live-1.1` — `Keren`, `Eitan`, `Hila`, `Ido`, `Boaz`, `Tali`, `Erez`, `Efrat` — are described in `yappr-api.md` → `GET /agents/:id`):**
 - Female (14): Michal, Rachel, Noa, Maya, Shira, Avigail, Liat, Tamar, Yael, Dvora, Shir, Anat, Dana, Ruth
 - Male (16): Yonatan, David, Gil, Adam, Amir, Omer, Tom, Benny, Nir, Natan, Yosef, Ariel, Roi, Shlomo, Alon, Yuval
