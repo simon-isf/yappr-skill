@@ -554,7 +554,7 @@ its response, not `null`.
       "extraction_parameters": [{"name": "camelCaseName", "description": "AI instruction for what to extract from the call"}],
       "execution_version": "workflow_v1",
       "published_workflow_revision_id": "uuid | null",
-      "model": "gemini-3.1-flash-live | gemini-3.8-live | gpt-live | gpt-live-1.1 | null",
+      "model": "gemini-3.1-flash-live | gemini-3.8-live | gemini-4-live | gpt-live | gpt-live-1.1 | null",
       "resolved_model": "string",
       "live": true,
       "inbound": { "phone_numbers": [], "sip_endpoints": [] },
@@ -624,7 +624,7 @@ Fetch complete config of a single agent. Same two shapes as `GET /agents` above 
   "extraction_parameters": [{"name": "camelCaseName", "description": "AI instruction for what to extract from the call"}],
   "execution_version": "workflow_v1",
   "published_workflow_revision_id": "uuid | null",
-  "model": "gemini-3.1-flash-live | gemini-3.8-live | gpt-live | gpt-live-1.1 | null",
+  "model": "gemini-3.1-flash-live | gemini-3.8-live | gemini-4-live | gpt-live | gpt-live-1.1 | null",
   "resolved_model": "string",
   "live": true,
   "inbound": { "phone_numbers": [], "sip_endpoints": [] },
@@ -717,8 +717,8 @@ description (optional, up to 2,000 characters), language (optional, `he` default
 `en`, another call language such as `fr` or `ar`, or `multi`; `he-IL`/`iw` are read as `he`
 and `en-US`/`en-GB` as `en`; anything else is `400` with an issue at `/language`),
 authoring_locale (optional, `he` or `en`), greeting_message (optional; the key then also
-needs `agents:update`), model (optional, `gemini-3.1-flash-live` or `gemini-3.8-live`;
-omitted means automatic — `gpt-live` and `gpt-live-1.1` are set afterwards with `PATCH`), template (optional,
+needs `agents:update`), model (optional, `gemini-3.1-flash-live`, `gemini-3.8-live` or
+`gemini-4-live`; omitted means automatic — `gpt-live` and `gpt-live-1.1` are set afterwards with `PATCH`), template (optional,
 below) and workflow.global_instructions (up to 100,000 characters) are accepted. Name is
 trimmed and limited to 200 characters. IDs, name on the canonical workflow, and execution
 ownership are assigned by Yappr; never send execution_version, publication pointers, legacy
@@ -7654,7 +7654,8 @@ is passed to a person.
 {
   "currency": "usd",
   "voice_models": [
-    { "model": "gemini-3.1-flash-live", "name": "Gemini 3.1 Flash Live", "rate_per_minute_cents": 30, "effective_from": null }
+    { "model": "gemini-3.1-flash-live", "name": "Gemini 3.1 Flash Live", "rate_per_minute_cents": 30, "effective_from": null },
+    { "model": "gemini-4-live", "name": "Gemini 4 Live", "rate_per_minute_cents": 30, "effective_from": null }
   ],
   "default_rate_per_minute_cents": 30,
   "browser_call_rate_per_minute_cents": 10,
@@ -8388,11 +8389,14 @@ run their own turn-taking, so `temperature` and `vad_*` are refused on them.
 
 ## Voice Models
 
-An agent's `model` is `gemini-3.1-flash-live`, `gemini-3.8-live`, `gpt-live`, `gpt-live-1.1`,
-or `null` for automatic (Yappr picks the Gemini model from the agent's `language`);
-`resolved_model` (read-only) is what its calls run on. The two Gemini models share the 30
+An agent's `model` is `gemini-3.1-flash-live`, `gemini-3.8-live`, `gemini-4-live`, `gpt-live`,
+`gpt-live-1.1`, or `null` for automatic (Yappr picks the Gemini model from the agent's `language`);
+`resolved_model` (read-only) is what its calls run on. The three Gemini models share the 30
 standard voices; `gpt-live` and `gpt-live-1.1` share the 8 expressive ones.
 `GET /billing/rates` lists the price per minute.
+
+`gemini-4-live` is Gemini 4 Live. It is chosen per agent, on create, `PATCH`, duplicate and
+workflow agents; automatic never selects it.
 
 `gpt-live-1.1` is GPT Live 1.1, the newer version of GPT Live: same voices, settings, limits
 and price. `gpt-live` stays the first version, and no agent moves to 1.1 unless you send it.
@@ -8401,7 +8405,7 @@ agent to it unasked; suggest a test call first, Hebrew included.
 
 | You send | What happens |
 |----------|--------------|
-| `model` between the two Gemini ids and `null` | The model changes, the voice stays |
+| `model` between the three Gemini ids and `null` | The model changes, the voice stays |
 | `model` between `gpt-live` and `gpt-live-1.1`, on an expressive voice | The model changes, the voice stays |
 | `model` together with a `voice` of that model's family | Both change |
 | `model` alone that crosses families | `400 WORKFLOW_SETTINGS_MODEL_INVALID` listing the voices to choose from |
