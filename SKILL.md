@@ -1036,6 +1036,7 @@ Use `{{VariableName}}` syntax directly in `workflow.global_instructions`. Variab
 | `{{CurrentDateTime.Asia/Jerusalem}}` | The same clock in an explicit zone (dot notation); no offset (e.g., `2026-03-21T14:05:00`) |
 | `{{CallDirection}}` | `"inbound"`, `"outbound"`, or `"web_call"` |
 | `{{Timezone}}` | The call's time zone (IANA name) |
+| `{{TimeGreeting}}` | `בוקר טוב` 05:00-11:59, `צהריים טובים` 12:00-16:59, `ערב טוב` 17:00-04:59, on the call's clock in the call's time zone (`{{TimeGreeting.America/New_York}}` names another); `Good morning` / `Good afternoon` / `Good evening` when the agent's language is not Hebrew. Made for the opening line (`greeting_message`) |
 
 **One clock per call.** The call's time zone is the `Timezone` variable when the call sets one (`POST /calls`, in `variables`), otherwise the workspace time zone from Settings (`UTC` if it was never set). The agent's own instructions state the same zone and its offset today ("Current date and time: 2026-03-21 14:05, Saturday, Asia/Jerusalem (UTC+02:00)"), and `CurrentDate`, `CurrentTime`, `CurrentDateTime` and `Timezone` read it too, so a prompt never has two clocks. Writing a different zone or a fixed offset in the prompt ("Israel is UTC+3") does not change it and goes stale at the next clock change; set the workspace time zone instead. A workspace whose zone was never chosen is `UTC` or the zone its browser had at signup, so check it in Settings before relying on an agent's spoken time. Once the agent has spoken, the call's `metadata` records the zone it ran in: `timezone`, `timezone_source` (`call_variable`, `workspace` or `fallback`), and `timezone_unconfirmed: true` when that zone is `UTC` taken from the workspace. A `timezone` key you attach yourself is kept.
 
@@ -2590,7 +2591,7 @@ server with no browser can still check what the agent collects
 
 **Option B: Phone Call (rings the user's own phone; no purchased number needed)**
 
-Check for custom variables in the instructions. Any `{{VariableName}}` not in the reserved list (`CallerPhone`, `CurrentDate`, `CurrentTime`, `CurrentDateTime`, `CallDirection`, `Timezone`) must be supplied as test values.
+Check for custom variables in the instructions. Any `{{VariableName}}` not in the reserved list (`CallerPhone`, `CurrentDate`, `CurrentTime`, `CurrentDateTime`, `CallDirection`, `Timezone`, `TimeGreeting`) must be supplied as test values.
 
 ```bash
 IDEMPOTENCY_KEY=$(python3 -c 'import uuid; print(uuid.uuid4())')
@@ -3432,6 +3433,7 @@ Protect against wasted credits from runaway or dead calls.
 | `{{CurrentDateTime.Asia/Jerusalem}}` | The same clock in an explicit zone (dot notation); no offset (e.g., `2026-03-21T14:05:00`) |
 | `{{CallDirection}}` | `"inbound"`, `"outbound"`, or `"web_call"` |
 | `{{Timezone}}` | The call's time zone (IANA name) |
+| `{{TimeGreeting}}` | `בוקר טוב` 05:00-11:59, `צהריים טובים` 12:00-16:59, `ערב טוב` 17:00-04:59, on the call's clock in the call's time zone (`{{TimeGreeting.America/New_York}}` names another); `Good morning` / `Good afternoon` / `Good evening` when the agent's language is not Hebrew. Made for the opening line (`greeting_message`) |
 
 See the variables section above: one time zone per call.
 
