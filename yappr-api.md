@@ -680,8 +680,8 @@ ends is a two-position switch either side of the `0.7` default — at or above i
 deliberate, below it eager — so for that half `0.05` and `0.69` behave
 identically, as do `0.70` and `1.00`. Move it across the default, not by 0.05.
 
-The eight expressive voices (`Keren`, `Eitan`, `Hila`, `Ido`, `Boaz`, `Tali`,
-`Erez`, `Efrat`, the voices of `gpt-live` and `gpt-live-1.1`) run their own turn-taking, so
+The fourteen expressive voices (`Keren`, `Eitan`, `Hila`, `Ido`, `Boaz`, `Tali`,
+`Erez`, `Efrat`, `Shani`, `Nadav`, `Barak`, `Yaron`, `Galit`, `Omri`, the voices of `gpt-live` and `gpt-live-1.1`) run their own turn-taking, so
 `temperature` and the three `vad_*` fields are refused on an agent using one (`400`, or `422 WORKFLOW_SETTINGS_UNSUPPORTED` when only those fields are sent). They stop when the
 caller talks over them, like every other agent.
 
@@ -8357,7 +8357,7 @@ which is never retried — or has not settled), `409 DELIVERY_ALREADY_RETRIED` (
 
 ---
 
-## Voice Catalog (30 standard voices, 8 expressive)
+## Voice Catalog (30 standard voices, 14 expressive)
 
 Use the friendly name in API calls (e.g. `"voice": "Maya"`). The platform resolves internally — never use raw voice IDs.
 
@@ -8381,9 +8381,10 @@ Yonatan, David, Gil, Adam, Amir, Omer, Tom, Benny, Nir, Natan, Yosef, Ariel, Roi
 
 **Default:** `Michal` when use case is unclear. Every voice speaks every call language.
 
-**Expressive voices (8, the GPT Live models `gpt-live` and `gpt-live-1.1`):** `Keren` (female), `Eitan` (male), `Hila`
-(female), `Ido` (male), `Boaz` (male), `Tali` (female), `Erez` (male), `Efrat` (female). They
-run their own turn-taking, so `temperature` and `vad_*` are refused on them.
+**Expressive voices (14, the GPT Live models `gpt-live` and `gpt-live-1.1`):** `Keren` (female), `Eitan` (male), `Hila`
+(female), `Ido` (male), `Boaz` (male), `Tali` (female), `Erez` (male), `Efrat` (female), `Shani` (female),
+`Nadav` (male), `Barak` (male), `Yaron` (male), `Galit` (female), `Omri` (male). `Galit` speaks Hebrew with a
+strong American-English accent. They run their own turn-taking, so `temperature` and `vad_*` are refused on them.
 
 ---
 
@@ -8392,7 +8393,7 @@ run their own turn-taking, so `temperature` and `vad_*` are refused on them.
 An agent's `model` is `gemini-3.1-flash-live`, `gemini-3.8-live`, `gemini-4-live`, `gpt-live`,
 `gpt-live-1.1`, or `null` for automatic (Yappr picks the Gemini model from the agent's `language`);
 `resolved_model` (read-only) is what its calls run on. The three Gemini models share the 30
-standard voices; `gpt-live` and `gpt-live-1.1` share the 8 expressive ones.
+standard voices; `gpt-live` and `gpt-live-1.1` share the 14 expressive ones.
 `GET /billing/rates` lists the price per minute.
 
 `gemini-4-live` is Gemini 4 Live. It is chosen per agent, on create, `PATCH`, duplicate and
