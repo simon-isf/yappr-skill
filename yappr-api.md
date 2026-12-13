@@ -3783,24 +3783,60 @@ the response.
 **`register.status`:** `pending` (just created or changed; the carrier is still applying
 it: a few minutes. An endpoint that is switched off and still `pending` after a failed
 create never finished its setup: delete it and create it again; if the new one fails as "already in use", use a different extension name) · `registering` ·
-`registered` · `failed` (`status_detail` says why:
+`registered` (connected: recently, within 45 minutes, the carrier reported it registered,
+or Yappr's check reached the phone system and it gave any answer but a credentials refusal,
+or a call went through the extension; a `403` from a restricted extension counts, with
+`status_detail` "your phone system answered; calls from this extension to unknown numbers
+are restricted, which is fine", and a test call something answered reads "your phone system
+answers calls to unknown destinations", hung up at once and checked hourly from then on) ·
+`not_responding` (`status_detail` "no response from your phone system": the phone system
+gave Yappr's check no answer at all; only the check sets it, a real outbound call that ends
+without an answer only makes Yappr check at once; two such checks at least 5 minutes apart
+confirm it) · `refused` (`status_detail` "your phone system refused our credentials: 401
+Unauthorized", with the SIP code and reason: it challenged the check with `401` or `407` and
+the extension's username and password did not satisfy it; while a check found either in the
+last 45 minutes, the carrier reporting the extension registered does not replace it, since a
+registration does not show that the phone system accepts calls) · `failed`
+(the carrier reported a failed registration, kept until something newer confirms another state; `status_detail` says why:
 "authentication failed (check the extension and password)", "your phone system is not
 reachable", "no answer from your phone system", "extension username already in use", "unknown error") ·
 `disabled` · `unknown`. List and get re-read it when older than 15 s (a list of more than
-20 extension endpoints serves stored values: check `status_checked_at`). **`registered`
+20 extension endpoints serves stored values: check `status_checked_at`). For
+`not_responding`, tell the customer to check that their phone system is on and online and
+that it accepts `register.allow_list.sip_ip`; for `refused`, the extension's username and
+password on the phone system and in Yappr. **`registered`
 does not prove calls and transfers work**: a wrong password saved later can leave it
 `registered` while transfers fail. Always send a test call and a test transfer.
 
+**How the status is checked.** Every 5 minutes Yappr asks the carrier, and on its own
+schedule, whatever the carrier reports, places a short test call to a test address on the
+extension's connection (never a phone number: nobody's phone rings): every 5 minutes while
+the extension is not connected, every 30 minutes while it is, hourly once something answered
+the test call, none while a call went through the extension in the last 30 minutes, none in
+the 10 minutes after a create or a change (a check placed before a change is ignored), at
+most 60 a day while the phone system answers them (no daily limit while it is
+`not_responding` or `refused`). An outbound call through the extension that ends without an
+answer makes Yappr check at once, at most 24 times a day and 4 minutes apart (not counted
+toward the 60). A `registered`, `not_responding` or `refused` that nothing confirmed within its window
+(45 minutes, 75 for an hourly-checked extension) is not kept: it becomes `unknown`.
+Workspace owners get one email when a switched-on extension that was connected is confirmed
+down (`not_responding` on two checks, or `refused`; at most one per extension every 6 hours),
+and one when it is connected again (only after the first went out); a failed email is tried
+again on the next checks, up to 6 times.
+
 **`unknown` with `status_detail` "we cannot read the carrier status right now (this does not
-mean the extension is not working)"** means Yappr can't read the carrier's status at the
-moment: it is not `failed` and calls are not stopped. While it lasts, `last_activity_at` and
+mean the extension is not working)"** means Yappr can't confirm the state at the moment: the
+carrier's status can't be read and no recent check or call confirmed one (an older
+`registered`, `not_responding` or `refused` is not kept). It is not `failed` and calls are
+not held. While it lasts, `last_activity_at` and
 `last_activity_kind` name the newest call that went through the extension in the last 24
 hours and after its settings last changed (a call from before a change used the old
 settings): `inbound_call` is a call from the customer's system that reached Yappr through
 the extension (counted on arrival, answered or not); `outbound_call` is an answered call the
 agent placed out through it, which shows outbound calls work and does not confirm that
 incoming calls arrive. That is **evidence that a call went through, never a registration**:
-`status` stays `unknown`, and you must not report it as registered. Both are `null` in every
+the two fields change neither `status` nor `status_detail`, and you must not report the
+extension as registered from them. Both are `null` in every
 other state, and when no such call exists (an outbound call nobody picked up, or one the
 phone system refused, is not one): tell the customer to find the extension in their phone
 system's list of registered extensions or devices, or send a test call. Only `GET
