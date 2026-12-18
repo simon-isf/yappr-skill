@@ -360,7 +360,8 @@ and `POST /campaigns/{id}/resume` take `dry_run` — no other write has a dry ru
 `AGENTS_QUERY_INVALID`, `TOOLS_QUERY_INVALID`, `CALLS_QUERY_INVALID` (on `/call-requests`
 too), `LEADS_QUERY_INVALID`, `CAMPAIGNS_QUERY_INVALID`, `DO_NOT_CALL_REQUEST_INVALID`,
 `PHONE_NUMBERS_QUERY_INVALID`, `SIP_ENDPOINT_QUERY_INVALID`,
-`CARRIER_ACCOUNTS_QUERY_INVALID`, `BILLING_QUERY_INVALID`, `DELIVERIES_QUERY_INVALID`,
+`CARRIER_ACCOUNTS_QUERY_INVALID`, `CREDENTIAL_ACCOUNTS_QUERY_INVALID`, `BILLING_QUERY_INVALID`,
+`DELIVERIES_QUERY_INVALID`,
 `API_KEY_REQUEST_INVALID`, `REPORT_ISSUE_QUERY_INVALID`, and the lead-tag, disposition,
 shared-link, calling-hours and eval families' own codes (`POST /tools/attach` and `/detach`
 answer `TOOL_ATTACHMENT_REQUEST_INVALID`). Three answer it their own way: connected
@@ -4724,6 +4725,81 @@ is only in the customer's Telnyx portal (call debugging).
 
 ---
 
+## Credential accounts (a restaurant's Tabit login)
+
+A **credential account** is a username and password login to a booking system that Yappr
+stores, encrypted, so agents can check free tables and book them. Today the one provider is
+Tabit. A workspace can hold several logins, and each login lists the restaurants ("venues",
+`sites` in the API) its user can see. Agents never get the login: they get ordinary HTTP
+tools, one set per restaurant, that act only at that restaurant and only for that one action.
+The concept page is `docs.goyappr.com/concepts/booking-system-logins`.
+
+**Passwords and tokens are a person's, never a key's.** A username, a password, the Live
+switch and a tool's token never travel through an API key or an agent's context. The routes
+that would carry them answer `409 CREDENTIALS_NEED_PERSON` with a `handoff_url` (the
+dashboard, Tools, Booking systems) and change nothing. If you are a coding agent: **never ask
+the user to paste a password into the chat.** Ask a workspace owner or admin to add the login
+in the dashboard, then read it back with `GET /credential-accounts`.
+
+**Availability and scopes.** Booking-system logins are available to every workspace: nothing
+to switch on. The scopes are opt-in, though: `credential_accounts:read` and
+`credential_accounts:manage` are in no preset but Full access, never added to an older key,
+and refused to a key limited to some agents (`403 API_KEY_AGENT_SCOPED`, on every route
+including `status`). In Settings → API keys, create a key with the **Booking-system logins**
+group ticked; without it every route but one answers `403 INSUFFICIENT_SCOPE` naming the
+scope. The one is `GET /credential-accounts/status`: any key for the workspace reads it
+(`{"enabled": true}`). That is the key, not the feature: widen the key's scopes, don't rotate
+it. (A `403` with the code `CREDENTIAL_ACCOUNTS_NOT_ENABLED` means Yappr switched the feature
+off for this workspace in an emergency: contact Yappr support. Branch on `code`, never on the
+status alone.)
+
+| Method | Path | What it does | Scope |
+|---|---|---|---|
+| GET | `/credential-accounts/status` | `{"enabled": true}`. Any valid key (not one limited to some agents) reads it | none |
+| GET | `/credential-accounts` | `{"data": [...]}`: the logins (at most 50), each with its venues. A key with only `read` gets the short form (label, status, venue names and modes); with `manage` it also gets the masked username, `status_reason`, `last_error` and the venue settings. Never a username or password | read |
+| GET | `/credential-accounts/{id}` | One login (the object itself, not wrapped in `data`) | read |
+| GET | `/credential-accounts/{id}/sites` | `{"data": [...]}`: its venues: `enabled`, `mode`, `effective_mode`, `effective_reason`, `rules` freshness | read |
+| GET | `/credential-accounts/{id}/sites/{site_id}/activity?limit=` | `{"data": [...]}`: recent booking attempts (no guest details); `limit` 1 to 100, default 30 | read |
+| PATCH | `/credential-accounts/{id}` | `label`, `status` (`disabled`, `connected`). At least one. `connected` on a login that is not connected checks it first (`LOGIN_REFUSED` / `LOGIN_NO_PERMISSION` if Tabit says no) | manage |
+| POST | `/credential-accounts/{id}/check` | Check the login with Tabit now. No body; at most five a login every ten minutes (`429 RATE_LIMITED`). Answers `200` with the login: one Tabit refuses reads `status: rejected` (`status_reason` `wrong_password` or `permission`), not a `422` | manage |
+| DELETE | `/credential-accounts/{id}` | Remove the login and its venues; answers `{"deleted": true}`. Cannot be undone; `409 CONFIRMS_PENDING` while a booking is still being saved | manage |
+| POST | `/credential-accounts/{id}/sites/{site_id}/rules/refresh` | Read the venue's booking settings from Tabit again. No body; answers `{"rules": ...}`, or `422 SITE_NOT_BOOKABLE` if it cannot read them | manage |
+| PATCH | `/credential-accounts/{id}/sites/{site_id}` | `enabled`, and `mode` of `dry` or `test` only. Switching a venue on reads its booking settings from Tabit (`422 SITE_NOT_BOOKABLE` if it cannot) and needs the largest online party a person has set once in the dashboard: until then `422 VALIDATION_FAILED` naming `/max_party_online` | manage |
+| POST | `/credential-accounts` | Add a login | **person only: always `409 CREDENTIALS_NEED_PERSON`** |
+| POST | `/credential-accounts/{id}/password` | Change the password | **person only** |
+| POST | `/credential-accounts/{id}/tokens/rotate`, `.../sites/{site_id}/tokens/rotate` | Retire the tool tokens | **person only** |
+| POST | `/credential-accounts/{id}/sites/{site_id}/tool-templates`, `.../tools/register` | Create the agent's tools | **person only** |
+| PATCH | `/credential-accounts/{id}/sites/{site_id}` with `mode: "live"`, `live_phone_allowlist`, `allowed_agent_ids`, `max_party_online`, `overlay` or `slug` | Go Live, the agents that may use the venue, the largest party, answers and short name | **person only** |
+
+The `409` body is `{ "error", "code": "CREDENTIALS_NEED_PERSON", "handoff_url" }`, where
+`handoff_url` is `<app>/tools?booking_login=<id>` (`new` for a login that does not exist yet).
+
+**Modes.** `dry` (Practice): made-up answers, nothing booked, Tabit not touched. `test` (Check
+only): a real table held for five minutes and released, no booking saved. `live`: bookings
+saved. Every venue starts in `dry`. While a venue is in Practice or Check only, an empty list
+of allowed agents means any agent that has the tools. Live is a person's switch in the
+dashboard and needs the venue switched on, at least one agent chosen, and a successful check
+of the login in the last 24 hours. `effective_mode`
+can be lower than `mode`; `effective_reason` says why: `site_disabled` (the venue is off),
+`account` (the login is not connected), `cap` (Tabit is limiting requests, or Yappr caps the
+venue), `none` otherwise.
+
+**Errors** (also in the public errors page). Branch on `code`:
+
+| Status | `code` |
+|---|---|
+| 400 | `CREDENTIAL_ACCOUNTS_QUERY_INVALID`, `CREDENTIAL_ACCOUNTS_REQUEST_INVALID` (they name the field), `INVALID_JSON` |
+| 403 | `INSUFFICIENT_SCOPE`, `API_KEY_AGENT_SCOPED`, `CREDENTIAL_ACCOUNTS_NOT_ENABLED` |
+| 404 | `ACCOUNT_NOT_FOUND`, `SITE_NOT_FOUND`, `RESOURCE_ID_INVALID` (an id that is not a UUID) |
+| 409 | `CREDENTIALS_NEED_PERSON`, `ACCOUNT_DISABLED`, `SITE_IN_USE` (another login of the workspace already uses the venue), `SITE_CLAIMED` (another workspace has it), `CONFIRMS_PENDING` |
+| 422 | `VALIDATION_FAILED` (with `fields`), `LOGIN_REFUSED`, `LOGIN_NO_PERMISSION`, `NO_RESTAURANTS`, `SITE_NOT_BOOKABLE` |
+| 429 | `RATE_LIMITED` (`Retry-After`) |
+| 502 / 503 | `PROVIDER_UNAVAILABLE` (502, Tabit did not answer), `PROVIDER_BLOCKED` (503, Tabit is limiting requests; it ends by itself), `CREDENTIAL_ACCOUNTS_UNAVAILABLE` (503, nothing was changed; try later) |
+
+See `integrations/tabit.md` for the restaurant-side prerequisites and the agent tools' answers.
+
+---
+
 ## Calls
 
 ### GET /calls
@@ -8513,6 +8589,10 @@ member can reach in the dashboard has a public endpoint behind it.
 | GET /agents/:id/integrations, GET /agents/:id/tools-and-integrations | `agents:read` |
 | POST /agents/:id/integrations, PATCH/DELETE /agents/:id/integrations/:integration_id | `agents:update`, plus `tool-connections:manage` for a key that turns on a changing or sending action or attaches an account (a key created or rotated at or after the connected-apps release; keys from before keep working as before) |
 | GET /tools (list/get) | `tools:read` |
+| GET /credential-accounts/status | none (any valid key) |
+| GET /credential-accounts, GET /credential-accounts/:id, GET .../:id/sites, GET .../sites/:site_id/activity | `credential_accounts:read` |
+| PATCH/DELETE /credential-accounts/:id, POST .../:id/check, PATCH .../sites/:site_id, POST .../sites/:site_id/rules/refresh | `credential_accounts:manage` |
+| POST /credential-accounts, POST .../:id/password, POST .../tokens/rotate, POST .../tool-templates, POST .../tools/register | `credential_accounts:manage`, then always `409 CREDENTIALS_NEED_PERSON` from a key |
 | POST /tools (create) | `tools:create` |
 | PATCH /tools/:id | `tools:update` |
 | DELETE /tools/:id | `tools:update` |

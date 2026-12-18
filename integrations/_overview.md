@@ -12,6 +12,7 @@ Use this file to decide which integration docs to open for a given task.
 | Book via service-business platform (salons, coaches) | `acuity-scheduling.md`, `mindbody.md`, `booksy.md`, `setmore.md`, `simplybook-me.md` |
 | Book via Zoho Bookings (integrated with Zoho CRM) | `zoho-bookings.md` |
 | Book via Square ecosystem | `square-appointments.md` |
+| Book a table at a Tabit restaurant | `tabit.md` |
 | Update CRM contact after call | `hubspot.md`, `pipedrive.md`, `zoho-crm.md`, `salesforce.md`, `activecampaign.md`, `freshsales.md`, `copper-crm.md`, `close-crm.md`, `kommo-crm.md`, `intercom.md` |
 | Log call to Israeli CRM/ERP | `priority-erp.md`, `kommo-crm.md`, `icount.md` |
 | Create CRM deal / pipeline stage | `hubspot.md`, `pipedrive.md`, `salesforce.md`, `close-crm.md`, `kommo-crm.md`, `gohighlevel.md` |
@@ -94,6 +95,7 @@ Use this file to decide which integration docs to open for a given task.
 - `setmore.md` — Setmore — small service businesses
 - `simplybook-me.md` — SimplyBook.me — broad service business platform
 - `zoho-bookings.md` — Zoho Bookings — integrated with Zoho CRM/Calendar
+- `tabit.md` - Tabit - book a table at a restaurant through its Tabit login (a Yappr booking-system login, not an API key)
 
 ### Israeli-Market Platforms
 - `greenapi-whatsapp.md` — WhatsApp (preferred channel for Israeli market)
