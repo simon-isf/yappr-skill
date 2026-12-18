@@ -2549,6 +2549,29 @@ curl -s -X POST "https://api.goyappr.com/carrier-accounts/ACCOUNT_ID/numbers/PHO
 - [ ] One real call from a carrier number was answered, and one real call to each configured number reached the agent
 - [ ] The customer knows Telnyx bills the phone minutes, where to turn the account back on (Phone numbers → Your carrier) if it pauses, and how to stop answering a number (its page → Stop answering here)
 
+### Step 5.1d - Journey: connect a booking system (Tabit) and let an agent book
+
+Use this when the customer is a restaurant that takes table bookings in Tabit and wants an agent to check free tables and book them during the call. Full reference: **Credential accounts** in `yappr-api.md`; restaurant-side prerequisites, tool answers and the consent-gate wiring are in `integrations/tabit.md`. Yappr is not affiliated with Tabit and Tabit has not endorsed Yappr: never write or say otherwise.
+
+**The rule that shapes the whole journey: a password is typed by a person in the dashboard, never by you.** An API key cannot add a login, change a password, create the agent's tools or switch a restaurant to Live: those answer `409 CREDENTIALS_NEED_PERSON` with a `handoff_url`. Never ask the user to paste a username or password into the chat, and never put one in a script.
+
+1. **Give the key the Booking-system logins scopes.** Booking-system logins are available to every workspace: nothing to switch on. The scopes are opt-in: the user creates a key in Settings → API keys with the **Booking-system logins** group ticked (`credential_accounts:read`, plus `credential_accounts:manage` to rename, check and switch venues), or with Full access. A key limited to some agents cannot use them. `GET /credential-accounts/status` (any key for the workspace) answers `{"enabled": true}`; a `403 INSUFFICIENT_SCOPE` means widen the key.
+2. **Ask the user to add the login themselves.** Tell them what the restaurant does first, in Tabit: invite a user to the restaurant (a new one made for the agent, with an e-mail they control), give it permission to take table bookings, and make sure online table booking is on. Then a workspace owner or admin adds the username and password in the dashboard under Tools → Booking systems → Add login, and confirms they may give Yappr this login and that the restaurant knows an automated agent will use it. The dashboard then asks which restaurants agents may use (**Choose restaurants**, with the largest party to book online): the ones chosen are switched on, in Practice. Wait for the user to say it is done.
+3. **Read what is there.** `GET /credential-accounts`, then `GET /credential-accounts/{id}/sites`. A login that reads `rejected` says why in `status_reason` for a `manage` key: `wrong_password`, or `permission` (Tabit does not let this user take bookings: the restaurant adds the permission). `POST /credential-accounts/{id}/check` answers a login Tabit refuses with `200` and `status: rejected` (the reason is in `status_reason`), not a `422`. The `422` codes come from other calls: `LOGIN_REFUSED` and `LOGIN_NO_PERMISSION` when a login is added or its password changed in the dashboard, or when `PATCH {"status": "connected"}` switches a login back on and Tabit says no; `NO_RESTAURANTS` when a person adds a login that sees no restaurant (the restaurant adds the user to its site); `SITE_NOT_BOOKABLE` when a venue is switched on, or its rules re-read, and Tabit's table-booking settings cannot be read (the restaurant checks that online table booking is on).
+4. **Practice first.** Every venue starts in `dry`: made-up answers, nothing booked, Tabit not touched. If a venue is off, `PATCH .../sites/{site_id}` `{"enabled": true}` switches it on; `422 VALIDATION_FAILED` naming `/max_party_online` means the largest online party has not been set yet, and the person switches the venue on in the dashboard.
+5. **Ask the person to create the agent tools.** On the login's menu in the dashboard, **Create / update agent tools**, then **Create agent tools** for the venue. It makes five ordinary tools named `tabit_<action>_<slug>`: hold, guest, confirm, status, release. You cannot do this through the API. Then `GET /tools` shows them.
+6. **Bind them and build the steps.** Creating the tools does not give them to an agent. An agent made through the API is a workflow agent, and `POST /tools/attach` does not work for it: follow **Giving an agent a tool** in `yappr-api.md` (each tool's revision id from `GET /tools/workflow-catalog`, one entry in `bindings` with `PUT /agents/{id}/workflow`), build the booking steps as in `integrations/tabit.md` (hold, ask for the guest's details, read back, then confirm behind the spoken-yes gate), then validate and publish.
+7. **Test with a call.** In Practice the agent behaves as if booking and nothing is saved. `PATCH` the venue to `"mode": "test"` for a real table held for five minutes and released, still no booking saved. Place a test call (a call with audio: the spoken-yes step does not run in the text simulator), then read `GET .../sites/{site_id}/activity` to see what the agent did. Fix the script, not the tools.
+8. **Live is the person's switch.** In the dashboard the venue's mode selector offers Live: its dialog checks the login first and needs at least one agent chosen. Never send `"mode": "live"` with a key: it answers `409 CREDENTIALS_NEED_PERSON`. Only a booking made in Live is saved in Tabit.
+
+Pre-launch checklist for a booking system, on top of Step 5.2:
+
+- [ ] `GET /credential-accounts/{id}` reads `status: connected`, and its last check is recent
+- [ ] The venue's `effective_mode` is the mode the customer expects (it can sit lower than `mode`; `effective_reason` says why)
+- [ ] The tools are bound in the published workflow, and the read-back step contains the closing question word for word
+- [ ] A test call went through (Practice or Check only) and the activity list shows it
+- [ ] The customer knows a person switches a venue to Live in the dashboard, how to switch a login off (**Switch off**), and that Remove cannot be undone
+
 ### Step 5.2 — Pre-Launch Checklist
 
 Before telling the user they're live, verify each item:
@@ -3296,7 +3319,7 @@ curl -s "https://api.goyappr.com/affiliates/downline" \
 
 ## Skill Scope
 
-This skill covers: agents, tools, phone numbers (including SIP endpoints: calls from, and through, the customer's own phone system, Step 5.1b; and calling from and answering the customer's own Telnyx numbers, Step 5.1c), calls, dispositions, leads, lead tags, shared links, billing, and affiliate/referral reporting (read-only).
+This skill covers: agents, tools, phone numbers (including SIP endpoints: calls from, and through, the customer's own phone system, Step 5.1b; and calling from and answering the customer's own Telnyx numbers, Step 5.1c), booking-system logins (a restaurant's Tabit login so an agent can book tables, Step 5.1d), calls, dispositions, leads, lead tags, shared links, billing, and affiliate/referral reporting (read-only).
 
 Out of scope: outbound calls through a SIP trunk (a username-and-password trunk only brings calls in; to call out, use a registered extension, Step 5.1b, or the customer's own Telnyx account, Step 5.1c), team/user management, WhatsApp directly (only via webhook to an external service), model training, calling or transferring to phone numbers outside Israel (`+972`), buying non-Israeli phone numbers (a number in the customer's own Telnyx account may be any country's, Step 5.1c), and affiliate enrolment, commission rates or payouts (the API reports them; only Yappr sets them).
 
