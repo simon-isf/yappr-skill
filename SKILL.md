@@ -2642,7 +2642,7 @@ curl -s "https://api.goyappr.com/calls?limit=20&agent_id=AGENT_ID" \
   -H "Authorization: Bearer $YAPPR_API_KEY" | jq '[.data[] | {id, status, direction, duration_seconds, disposition}]'
 ```
 
-If the user reports the agent cutting callers off → increase `vad_stop_secs` (PATCH /agents/:id; an agent on `gpt-live` or `gpt-live-1.1` does not read the VAD fields)
+If the user reports the agent cutting callers off → increase `vad_stop_secs` (PATCH /agents/:id; an agent on `gpt-live`, `gpt-live-1.1` or `gpt-live-1.2` does not read the VAD fields)
 If the agent responds too slowly → decrease `vad_stop_secs`
 If the agent triggers on background noise → increase `vad_confidence`
 
@@ -3376,7 +3376,7 @@ Adapt language for non-technical users:
 
 These voices serve all four Gemini models. Automatic picks `gemini-3.1-flash-live` for Hebrew and multilingual calls and `gemini-3.8-live` otherwise. Choose `gemini-4-live` (Gemini 4 Live) or `gemini-live-duplex-1` (Gemini Live Duplex 1) explicitly with the agent's `model`. See `yappr-api.md` → Voice Models.
 
-**Standard catalog (30 voices; the fourteen expressive voices of `gpt-live` and `gpt-live-1.1` — `Keren`, `Eitan`, `Hila`, `Ido`, `Boaz`, `Tali`, `Erez`, `Efrat`, `Shani`, `Nadav`, `Barak`, `Yaron`, `Galit`, `Omri` — are described in `yappr-api.md` → `GET /agents/:id`):**
+**Standard catalog (30 voices; the fourteen expressive voices of `gpt-live`, `gpt-live-1.1` and `gpt-live-1.2` — `Keren`, `Eitan`, `Hila`, `Ido`, `Boaz`, `Tali`, `Erez`, `Efrat`, `Shani`, `Nadav`, `Barak`, `Yaron`, `Galit`, `Omri` — are described in `yappr-api.md` → `GET /agents/:id`):**
 - Female (14): Michal, Rachel, Noa, Maya, Shira, Avigail, Liat, Tamar, Yael, Dvora, Shir, Anat, Dana, Ruth
 - Male (16): Yonatan, David, Gil, Adam, Amir, Omer, Tom, Benny, Nir, Natan, Yosef, Ariel, Roi, Shlomo, Alon, Yuval
 
@@ -3410,7 +3410,7 @@ VAD (Voice Activity Detection) controls when the agent considers the caller done
 - "Agent triggers on background noise" → increase `vad_confidence` and/or `vad_start_secs`
 - "Agent doesn't hear short responses" → decrease `vad_confidence` or `vad_start_secs`
 
-The three `vad_*` settings apply to Gemini 3.1, 3.8 and 4 Live. Gemini Live Duplex 1 ignores them. The expressive voices (`gpt-live`, `gpt-live-1.1`) refuse them.
+The three `vad_*` settings apply to Gemini 3.1, 3.8 and 4 Live. Gemini Live Duplex 1 ignores them. The expressive voices (`gpt-live`, `gpt-live-1.1`, `gpt-live-1.2`) refuse them.
 
 ---
 
