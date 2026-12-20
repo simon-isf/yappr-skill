@@ -3374,7 +3374,7 @@ Adapt language for non-technical users:
 | Sales / outbound | Yael, Anat | Gil, Nir |
 | Medical / professional | Avigail, Tamar | Yosef, Shlomo |
 
-These voices serve all three Gemini models: `gemini-3.1-flash-live`, `gemini-3.8-live` and `gemini-4-live` (Gemini 4 Live). Pin one with the agent's `model`; automatic never selects `gemini-4-live`. See `yappr-api.md` → Voice Models.
+These voices serve all four Gemini models. Automatic picks `gemini-3.1-flash-live` for Hebrew and multilingual calls and `gemini-3.8-live` otherwise. Choose `gemini-4-live` (Gemini 4 Live) or `gemini-live-duplex-1` (Gemini Live Duplex 1) explicitly with the agent's `model`. See `yappr-api.md` → Voice Models.
 
 **Standard catalog (30 voices; the fourteen expressive voices of `gpt-live` and `gpt-live-1.1` — `Keren`, `Eitan`, `Hila`, `Ido`, `Boaz`, `Tali`, `Erez`, `Efrat`, `Shani`, `Nadav`, `Barak`, `Yaron`, `Galit`, `Omri` — are described in `yappr-api.md` → `GET /agents/:id`):**
 - Female (14): Michal, Rachel, Noa, Maya, Shira, Avigail, Liat, Tamar, Yael, Dvora, Shir, Anat, Dana, Ruth
@@ -3410,7 +3410,7 @@ VAD (Voice Activity Detection) controls when the agent considers the caller done
 - "Agent triggers on background noise" → increase `vad_confidence` and/or `vad_start_secs`
 - "Agent doesn't hear short responses" → decrease `vad_confidence` or `vad_start_secs`
 
-The three `vad_*` settings apply to the standard voices only: on an expressive voice (`gpt-live`, `gpt-live-1.1`) they are refused (those models run their own turn-taking).
+The three `vad_*` settings apply to Gemini 3.1, 3.8 and 4 Live. Gemini Live Duplex 1 ignores them. The expressive voices (`gpt-live`, `gpt-live-1.1`) refuse them.
 
 ---
 
