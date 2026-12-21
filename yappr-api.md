@@ -3146,7 +3146,7 @@ Search available Israeli numbers to purchase.
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
 | `limit` | int | no | default 10 |
-| `areaCode` | string | no | Omit for all available numbers |
+| `areaCode` | string | no | Omit for all available numbers. Only numbers that can be bought are listed: landlines are not on sale yet, so a prefix with no mobile number (such as `03`) returns `numbers: []` |
 | `page` | int | no | Next page of results (`pagination` in the answer) |
 
 **Response:**
@@ -3176,7 +3176,10 @@ Purchase a phone number. Starts a $10/month Stripe subscription on the user's sa
 | `phone_number` | string | yes — E.164 format |
 
 **Notes:**
-- If the selected number is taken between search and purchase, the system automatically substitutes an alternative with the same prefix. Always read `phoneNumber` from the response — it may differ from what was requested.
+- Only the number sent is ever bought — never a substitute. If it cannot be bought (taken
+  between search and purchase, or refused by the carrier), the charge is refunded in full, the
+  subscription cancelled, and the answer is `409 NUMBER_UNAVAILABLE`: search again and offer the
+  user another number (with a new `Idempotency-Key`).
 - Status `"pending_requirements"`: regulatory approval needed (Israeli numbers, typically 1–3 business days). Number is reserved and subscription is active.
 - **Retry safely with `Idempotency-Key`** (optional header, 16–128 letters, digits, `_` or `-`).
   Make a new random UUID for each number you decide to buy and reuse it only to retry that
@@ -3204,7 +3207,11 @@ Purchase a phone number. Starts a $10/month Stripe subscription on the user's sa
   first charge did not go through. Nothing was bought and no subscription is left running: ask
   the user to add a card (`POST /billing/setup`, or Settings → Billing), then retry. This is not
   `BILLING_ERROR` — a credit top-up does not fix it.
+- `400 NUMBER_TYPE_UNAVAILABLE` — the number is a landline (not `05…`) and landlines are not on
+  sale. Refused before anything is charged; pick a mobile number.
 - `403 INSUFFICIENT_SCOPE` — the key does not hold `phone_numbers:purchase`.
+- `409 NUMBER_UNAVAILABLE` — the number could not be bought. The charge was refunded in full and
+  the subscription cancelled; no other number was bought. Search again and pick another.
 
 **Response:**
 ```json
