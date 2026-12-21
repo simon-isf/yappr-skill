@@ -2283,7 +2283,7 @@ separate purchase, and that number is bought and charged too. Never build the ke
 number or the date — buying the same number again later would replay the old purchase and buy
 nothing.
 
-The purchased number may differ from what was selected (race condition fallback). Always show the `phoneNumber` from the response.
+Only the selected number is ever bought. `409 NUMBER_UNAVAILABLE` means it could not be bought (taken since the search, or refused by the carrier): the charge was refunded and nothing was bought. Search again and offer another number, with a new key. `400 NUMBER_TYPE_UNAVAILABLE` means a landline (not `05…`); landlines are not on sale yet and nothing was charged.
 
 `402 PAYMENT_METHOD_REQUIRED` means there is no usable card (none saved, the saved one stopped working, or the first charge was declined). Nothing was bought. Tell the user to add a card in Settings → Billing, then retry the same purchase.
 
