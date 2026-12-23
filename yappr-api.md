@@ -1008,7 +1008,9 @@ log and `GET /calls` with `source: "test"`, and checked like every outbound call
 list, the outbound call window, the monthly spending limit, the $1.00 credit floor, capacity). Two
 answers differ from `POST /calls` because someone is waiting: outside the call window it is
 `422 OUTSIDE_CALL_WINDOW` (never scheduled for later), and with every line busy it is
-`503 AT_CAPACITY` (never queued). An agent that does not run a workflow answers `201` with the call (`status:
+`503 AT_CAPACITY` (never queued). A key belongs to no person, so the call window holds for every
+number; only in the dashboard can a member call the number confirmed on their own account at any
+hour. An agent that does not run a workflow answers `201` with the call (`status:
 "ringing"`, `call_id`, `from`, `caller_line`); a workflow agent answers `202` with a
 `request_id` and `call_id: null` — poll `GET /call-requests/{id}` until `call_id` is set, and send an
 `Idempotency-Key` so a retry returns the same request instead of ringing again. Other refusals:
@@ -3186,8 +3188,8 @@ Purchase a phone number. Starts a $10/month Stripe subscription on the user's sa
   purchase. A retry within 24 hours with the same key and the same number charges once: it
   answers the same success body once the purchase went through, `409 PURCHASE_IN_PROGRESS`
   while it is still going through (check `GET /phone-numbers` in a minute), or
-  `409 PURCHASE_FAILED` when it did not go through (declined or rolled back). After
-  `PURCHASE_FAILED` or any other error, send a new key. A key belongs to one number: the same key with a different number is a
+  `409 PURCHASE_FAILED` when it did not go through (declined or rolled back; `409 REFUND_PENDING`
+  until its payment is refunded). After `PURCHASE_FAILED` or any other error, send a new key. A key belongs to one number: the same key with a different number is a
   separate purchase, and that number is bought and charged too. Do not build the key from the
   number or the date — a later re-buy of the same number would replay the old purchase and buy
   nothing. Without the header every request is a new purchase — so always send one from an
@@ -3212,6 +3214,10 @@ Purchase a phone number. Starts a $10/month Stripe subscription on the user's sa
 - `403 INSUFFICIENT_SCOPE` — the key does not hold `phone_numbers:purchase`.
 - `409 NUMBER_UNAVAILABLE` — the number could not be bought. The charge was refunded in full and
   the subscription cancelled; no other number was bought. Search again and pick another.
+- `409 REFUND_PENDING` — the number was not bought and the refund of its payment is on its way.
+  Nobody has to do anything for it. A retry with the same `Idempotency-Key` answers this until
+  the refund is through, then `PURCHASE_FAILED`. After `PURCHASE_FAILED` and `NUMBER_UNAVAILABLE`
+  nothing is owed. To buy another number, send a new key.
 
 **Response:**
 ```json
@@ -7886,7 +7892,8 @@ are on: the `timezone` as you sent it, or the workspace's.
   `channel`: `checkout` (the payment page / `POST /billing/topup`), `auto_top_up` (charged
   when the balance ran low) or `saved_card` (older on-request charges to the saved card);
   `null` when the record does not say. `total_charged_cents` is what the card was charged,
-  VAT included (`amount_cents` is the credits, before VAT); `vat_cents` is `null` when the
+  VAT included (`amount_cents` is the credits, before VAT) — for credits bought in one payment
+  with a phone number, only the credits' part of that charge; `vat_cents` is `null` when the
   VAT was not recorded — even if the total was — and `0` only when it was recorded as 0.
   `invoice_number` is set on invoiced top-ups (automatic ones), `null` at checkout;
   `receipt_number` is the printed card-receipt number when stored, else `null`. Match a
@@ -7968,7 +7975,7 @@ users this — a coordinator who reads "outbound calls are paused" and then watc
 call connect will report it as a bug. The limit lifts by itself at 00:00 UTC on the first
 of the next month.
 
-**The workspace owner is emailed once per calendar month** — the first time the limit
+**The workspace's owners are emailed once per calendar month** — the first time the limit
 actually refuses a call. Every refusal after that is silent: one stopped campaign must
 not become a hundred messages. The dashboard also carries a banner on every page while
 the limit is reached.
@@ -8084,7 +8091,10 @@ Pass only what the user said. Never invent a business name, address or tax numbe
 }
 ```
 
-- `kind`: `credits_top_up` | `auto_top_up` | `phone_number` (with `phone_number` in E.164) | `other`.
+- `kind`: `credits_top_up` | `auto_top_up` | `phone_number` | `phone_number_and_credits` | `other`.
+  The two number kinds carry `phone_number` in E.164. `phone_number_and_credits` is the first
+  invoice of a number a person bought together with credits in the dashboard's Quick setup;
+  that number's renewals are `phone_number`.
 - `status`: `paid` | `open` (issued, not paid yet) | `uncollectible`. Drafts and voided
   invoices are never listed. `refunded_cents > 0` = (partly) refunded.
 - Follow `next_cursor` until `null`; a page may hold fewer than `limit` and still have more.

@@ -136,6 +136,18 @@ on the same draft, so a person and an API key can take turns on one agent.
     tester becomes an edit, it goes live at once, and the result lists every change with an Undo.
     Owners and admins only, browser test calls on the current version only.
 
+### Quick setup, for a person who prefers questions
+
+The dashboard's **Quick setup** (`/quick-setup`, owners and admins) asks about the business one
+question at a time, reads its website and files, and builds and publishes an agent. New
+workspaces start with it. It has no API: its answers, the files it learned from and the address
+its agent emails messages to are set in the dashboard only. Do not look for endpoints, and send
+the person to that page when they want to change one of them.
+
+The agent it builds is an ordinary workflow agent, so everything in this skill works on it. Once
+its instructions were edited outside Quick setup, **Update my agent** there asks before it
+replaces them. Tell the person, so they do not undo your work by accident.
+
 ### What each phase actually runs
 
 Before, During and After are not three lists that run "around" the call; each has its
@@ -2283,7 +2295,7 @@ separate purchase, and that number is bought and charged too. Never build the ke
 number or the date — buying the same number again later would replay the old purchase and buy
 nothing.
 
-Only the selected number is ever bought. `409 NUMBER_UNAVAILABLE` means it could not be bought (taken since the search, or refused by the carrier): the charge was refunded and nothing was bought. Search again and offer another number, with a new key. `400 NUMBER_TYPE_UNAVAILABLE` means a landline (not `05…`); landlines are not on sale yet and nothing was charged.
+Only the selected number is ever bought. `409 NUMBER_UNAVAILABLE` means it could not be bought (taken since the search, or refused by the carrier): the charge was refunded and nothing was bought. Search again and offer another number, with a new key. `409 REFUND_PENDING` means the same, with the refund still on its way: tell the user that the number was not bought and the money is coming back, and that there is nothing they need to do. `400 NUMBER_TYPE_UNAVAILABLE` means a landline (not `05…`); landlines are not on sale yet and nothing was charged.
 
 `402 PAYMENT_METHOD_REQUIRED` means there is no usable card (none saved, the saved one stopped working, or the first charge was declined). Nothing was bought. Tell the user to add a card in Settings → Billing, then retry the same purchase.
 
