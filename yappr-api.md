@@ -7900,8 +7900,8 @@ are on: the `timezone` as you sent it, or the workspace's.
   card-statement line by the row's `date` and `total_charged_cents`. No payment processor
   id is ever returned.
 - A `gift` row's `description` is always "Credits from Yappr".
-- A new account's first workspace gets a one-time US$5 (500 credits) `gift` row once its phone
-  number is verified. Once per person: a workspace you were invited to adds none.
+- A new account gets a one-time US$10 (1,000 credits) `gift` row once a card is saved on the first
+  workspace it creates (saving a card charges nothing). Once per person: a workspace you were invited to adds none.
 
 **One row — `GET /billing/transactions/{id}`** (`billing:read`; a key limited to some
 agents is `403 API_KEY_AGENT_SCOPED`): the row by the `id` a list row carries, in the list's
