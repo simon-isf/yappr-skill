@@ -185,7 +185,7 @@ Statuses: `sent` | `delivered` | `read` | `failed`
       "components": [
         {
           "type": "BODY",
-          "text": "שלום {{1}}, הפגישה שלך מאושרת ל-{{2}}."
+          "text": "שלום {{1}}, הפגישה שלכם מאושרת ל-{{2}}."
         }
       ]
     }

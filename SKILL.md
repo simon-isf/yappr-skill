@@ -939,6 +939,26 @@ Already done in Phase 0. If the user wants to update an existing agent instead o
 
 ### Step 1.2 — Write the Instructions (`workflow.global_instructions`)
 
+> **Hebrew: never hard-code the caller's gender.** Singular words such as לך, שלך or רצית are
+> spelled the same for a man and a woman but sound different, so an agent following a singular
+> script can pick a different gender on each line. This covers everything a Hebrew agent says
+> or is told to say (instructions, step instructions, opening line, idle reminder, hold line,
+> confirmation question, transfer announcement) and the text messages sent to callers.
+>
+> - Two listeners. Instructions written in Hebrew speak to the agent in the singular, in the
+>   gender of its voice (`את`, `שאלי` / `אתה`, `שאל`). Only words said to the caller are plural.
+> - Describe the intent, not a fixed script. Write example lines in natural spoken plural
+>   (אתם, לכם, שלכם, רציתם), never passive or impersonal wording to dodge gender.
+> - Text said word for word (opening line, reminder) goes in plural, or with no "you" at all
+>   (`מה השם?`).
+> - No slash forms, no gender rules of your own, no "speak in singular". Yappr handles the
+>   caller's gender on every call: it uses it once it is clear and does not guess before then.
+>
+> ```
+> Wrong:  Speak in singular. Say: "הבנתי שרצית פרטים. זה מתאים לעסק שלך/ה?"
+> Right:  בררי אם זה מתאים לעסק, למשל: "הבנתי שרציתם פרטים. זה מתאים לעסק שלכם?"
+> ```
+
 **Before writing the instructions, read `HUMANIZE_PLAYBOOK.md`.** Then apply these rules:
 
 - Write stages as goals, not scripts
@@ -2599,6 +2619,7 @@ Before telling the user they're live, verify each item:
 - [ ] `call.no_answer` and `analysis.ready` are among the triggered events, if post-call automation is needed
 - [ ] Any custom variables used in the instructions are documented — caller must supply them at call creation time
 - [ ] Dispositions needed for routing are created
+- [ ] Hebrew agent: instructions, opening line, reminder and text messages re-read; nothing addresses the caller in masculine or feminine singular or with slash forms (Step 1.2)
 
 ### Step 5.3 — Test the Agent
 

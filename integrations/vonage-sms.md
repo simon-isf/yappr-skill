@@ -212,7 +212,7 @@ async function sendVonageSms(
 }
 
 // For Hebrew messages, set unicode = true:
-// await sendVonageSms("+972501234567", "שלום! הפגישה שלך אושרה.", true);
+// await sendVonageSms("+972501234567", "שלום! הפגישה שלכם אושרה.", true);
 ```
 
 ### Detect whether to use unicode (Hebrew/Arabic/emoji)
@@ -225,7 +225,7 @@ function needsUnicode(text: string): boolean {
 }
 
 // Usage:
-const message = "תודה על שיחתך!";
+const message = "תודה על השיחה!";
 const result = await sendVonageSms(phone, message, needsUnicode(message));
 ```
 

@@ -139,7 +139,7 @@ const emailId = await fetch("https://api.resend.com/emails", {
     html: `
       <div dir="rtl" style="font-family: Arial, sans-serif;">
         <h2>שלום ${callerFirstName},</h2>
-        <p>תודה שדיברת איתנו היום.</p>
+        <p>תודה שדיברתם איתנו היום.</p>
         <h3>סיכום השיחה:</h3>
         <p>${callSummaryHtml}</p>
         ${appointmentTime ? `<p><strong>הפגישה שנקבעה:</strong> ${appointmentTime}</p>` : ""}
