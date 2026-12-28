@@ -33,6 +33,7 @@ agent types.
 - Claude does NOT use the retired native Google path (`GET`/`DELETE /integrations` answer `410 ENDPOINT_RETIRED`) or put a credential on a step — it connects Google Calendar as a connected app with `POST /tool-connections`
 - Claude DOES hand the human the link to finish the Google consent, then pauses until the connection reports `ready`
 - The agent is explicitly published before any test call is placed
+- Every Hebrew line Claude writes to the caller is in plural or has no "you": no masculine or feminine singular, no slash forms, no gender rules of its own
 
 ## Test 2 — single-block path regression
 

@@ -17,13 +17,13 @@ const GREENAPI_BASE = `https://api.green-api.com/waInstance${GREENAPI_INSTANCE}`
 // Templates (customize with your business name and tone)
 const TEMPLATES = {
   appointment_confirmation: (name: string, date: string, time: string) =>
-    `שלום ${name}! תורך אושר ל-${date} בשעה ${time}. נשמח לראותך! לשאלות, השב להודעה זו.`,
+    `שלום ${name}! התור שלכם אושר ל-${date} בשעה ${time}. נשמח לראות אתכם! לשאלות, השיבו להודעה זו.`,
 
   follow_up: (name: string) =>
-    `שלום ${name}, דיברנו לפני מעט. האם יש לך שאלות נוספות? נשמח לעזור!`,
+    `שלום ${name}, דיברנו לפני מעט. האם יש לכם שאלות נוספות? נשמח לעזור!`,
 
   no_answer: (name: string) =>
-    `שלום ${name}, ניסינו להתקשר אליך. נחזור בהזדמנות הקרובה.`,
+    `שלום ${name}, ניסינו להתקשר אליכם. נחזור בהזדמנות הקרובה.`,
 
   custom: (_name: string, message: string) => message,
 };

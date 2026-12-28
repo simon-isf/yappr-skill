@@ -501,6 +501,20 @@ the campaign code carries `message`. Enrolment no longer answers
 
 ## Agents
 
+### Hebrew lines that address the caller
+
+This covers `workflow.global_instructions`, step `instructions`, `greeting_message`,
+`idle_reminder_text`, `hold_line`, a consent `question`, a transfer announcement and the
+text messages you send to callers. Nothing in them that is said to the caller is masculine
+or feminine singular, or a slash form: words such as לך or שלך are spelled the same for both
+genders but sound different, so the agent can pick a different one on each line. Describe
+the intent rather than a script. Write example lines, and text said word for word, in
+natural spoken plural (אתם, לכם, שלכם, רציתם) or with no "you" at all. Instructions to the
+agent itself stay singular, in the gender of its voice. Add no gender rules of your own and
+no "speak in singular": Yappr handles the caller's gender on every call, using it once it is
+clear and not guessing before then. Wrong and right example: [`SKILL.md`](SKILL.md), Step
+1.2.
+
 ### GET /agents
 
 List all agents for the authenticated company, newest first.
@@ -941,8 +955,10 @@ integration off the old body** above). Nothing is written.
 agent's opening line, spoken word for word when `agent_speaks_first` is `true`, in the
 agent's `language`. `{{FirstName}}` and other call variables are filled in; an unknown one
 is dropped with its gap ("Hi {{FirstName}}, ..." → "Hi, ..."). `null` clears it, and the
-agent opens in its own words. On a workflow agent it may also read a Before-call step's
-result, `{{before.<step_id>.<field>|<fallback>}}`, said word for word: the value, else the
+agent opens in its own words. In Hebrew, see
+[Hebrew lines that address the caller](#hebrew-lines-that-address-the-caller). On a workflow
+agent it may also read a Before-call step's result,
+`{{before.<step_id>.<field>|<fallback>}}`, said word for word: the value, else the
 fallback, else the rest of the line (only references and none had a value: own words). It is
 filled after variables and random variations, so the value is never read as a template.
 Check/Publish (`POST /agents/:id/workflow/validate` / `.../publish`) refuse a step the document
@@ -965,9 +981,10 @@ before `silence_timeout_secs` hangs up. When the silence timeout runs out and re
 left, the agent says the line and the timer starts again; the caller saying anything resets
 the count; after the last one the call ends as before (`Caller inactive`). `0` hangs up at
 the first timeout without asking. `idle_reminder_text` (up to 200 characters) is the line,
-said word for word; `null` (or blank) is a short default in the call's language — Hebrew
-"הלו, אתם עדיין על הקו?", English "Hello, are you still there?", and for any other language
-or `multi` the agent asks in its own words. Every agent kind, every model, phone and web.
+said word for word (Hebrew: plural or no "you",
+[see above](#hebrew-lines-that-address-the-caller)); `null` (or blank) is a short default in
+the call's language — Hebrew "הלו, אתם עדיין על הקו?", English "Hello, are you still
+there?", and for any other language or `multi` the agent asks in its own words. Every agent kind, every model, phone and web.
 A workflow agent's change reaches its calls without saving the workflow. A bad value is
 `422 WORKFLOW_SETTINGS_REQUEST_INVALID` naming the field (workflow agents) or `400` (legacy).
 
@@ -1291,7 +1308,8 @@ global_edges[]}`. Four node types, discriminated by `type`:
 
 - `conversation` — `instructions` (the model's own behavior for this step) plus
   `available_binding_ids`, the tools the model may call by its own choice while there.
-  This is the only node the model speaks from.
+  This is the only node the model speaks from. In Hebrew, see
+  [Hebrew lines that address the caller](#hebrew-lines-that-address-the-caller).
 - `action` — one deterministic call to a single tool binding (`binding_id`). A transfer
   is an `action` node whose binding is a transfer tool — there is no separate transfer
   node type.

@@ -5,7 +5,7 @@
     "required_tools": [],
     "agent_fields_to_set": {
       "agent_speaks_first": true,
-      "greeting_message": "ברך את האורח בחום ואמור שאתה מתקשר בנוגע לחתונה.",
+      "greeting_message": "היי, אנחנו מתקשרים בנוגע לחתונה!",
       "extraction_parameters": [
         { "name": "attendance", "description": "coming | not_coming | undecided" },
         { "name": "guest_count", "description": "Number of guests attending (integer if known)" },
@@ -21,7 +21,7 @@
   "id": "rsvp",
   "name": "Wedding RSVP",
   "strict_mode": true,
-  "global_instructions": "אתה מתקשר בנוגע לחתונה. ברך בחום, היה אישי ולא רשמי-יבש. לפני סיום השיחה, בכל מסלול, אמור: 'תודה רבה ולהתראות.'",
+  "global_instructions": "את מתקשרת בנוגע לחתונה. ברכי בחום, היי אישית ולא רשמית-יבשה. לפני סיום השיחה, בכל מסלול, אמרי: 'תודה רבה ולהתראות.'",
   "channels": ["phone"],
   "conversation": {
     "entry_node_id": "ask_attendance",
@@ -29,38 +29,38 @@
       {
         "id": "ask_attendance",
         "type": "conversation",
-        "label": "ברך ושאל אם מגיעים",
-        "instructions": "ברך בחום. ספר על החתונה (תאריך + מקום + שמות הזוג) במשפט אחד. שאל אם מגיעים. שאלה אחת בלבד, אל תכניס שאלות נוספות."
+        "label": "ברכי ושאלי אם מגיעים",
+        "instructions": "ברכי בחום. ספרי על החתונה (תאריך + מקום + שמות הזוג) במשפט אחד. שאלי אם מגיעים. שאלה אחת בלבד, אל תכניסי שאלות נוספות."
       },
       {
         "id": "ask_count",
         "type": "conversation",
         "label": "כמה אורחים",
-        "instructions": "שאל בעדינות בכמה אנשים יגיעו (כולל האורח עצמו). קלוט את המספר לתוך הסלוט 'guest_count'."
+        "instructions": "שאלי בעדינות בכמה אנשים יגיעו (כולל האורח עצמו). קלטי את המספר לתוך הסלוט 'guest_count'."
       },
       {
         "id": "ask_dietary",
         "type": "conversation",
         "label": "צרכי תפריט מיוחדים",
-        "instructions": "שאל אם מישהו מהאורחים צריך מנה מיוחדת — בד\"ץ, צמחוני, טבעוני, או אלרגיות. אם כן, ברר כמה ומאיזה סוג. קלוט לסלוט 'dietary_notes'."
+        "instructions": "שאלי אם מישהו מהאורחים צריך מנה מיוחדת — בד\"ץ, צמחוני, טבעוני, או אלרגיות. אם כן, בררי כמה ומאיזה סוג. קלטי לסלוט 'dietary_notes'."
       },
       {
         "id": "thank_no_show",
         "type": "conversation",
-        "label": "תודה שעדכן שלא מגיע",
-        "instructions": "תודה לו על העדכון. אמור משהו לבבי קצר (לא מקצועי-יבש). הודע שהזוג יראה את התשובה."
+        "label": "תודה על העדכון שלא מגיעים",
+        "instructions": "תודי להם על העדכון. אמרי משהו לבבי קצר (לא מקצועי-יבש). הודיעי שהזוג יראה את התשובה."
       },
       {
         "id": "thank_undecided",
         "type": "conversation",
         "label": "מחכים לתשובה",
-        "instructions": "אמור שאין בעיה, ושנחזור לקראת האירוע. שאל מתי נוח לחזור אליו."
+        "instructions": "אמרי שאין בעיה, ושנחזור לקראת האירוע. שאלי מתי נוח לחזור אליהם."
       },
       {
         "id": "say_goodbye",
         "type": "conversation",
         "label": "פרידה חמה",
-        "instructions": "אמור פרידה חמה ואישית. הזכר שמתרגשים לראות אותם בחתונה. אל תמשיך את השיחה."
+        "instructions": "אמרי פרידה חמה ואישית. הזכירי שמתרגשים לראות אותם בחתונה. אל תמשיכי את השיחה."
       },
       {
         "id": "polite_end",

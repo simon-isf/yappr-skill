@@ -256,8 +256,8 @@ These are the specific instructions that research and platform documentation con
 
 A flat statement carries no next-action slot: the person on the other end can't tell whether they're supposed to reply, confirm, or wait, so the line lands and the call stalls into dead air or an awkward restart. A question (or an explicit "next, I'll...") hands the floor back on a fixed slot, so the caller always knows a response is expected.
 
-Flat: "קבעתי לך תור ליום שלישי בעשר בבוקר."
-Hook: "קבעתי לך תור ליום שלישי בעשר בבוקר — השעה הזו נוחה לך, או שנזיז אותה?"
+Flat: "קבעתי לכם תור ליום שלישי בעשר בבוקר."
+Hook: "קבעתי לכם תור ליום שלישי בעשר בבוקר — השעה הזו נוחה לכם, או שנזיז אותה?"
 
 ---
 
@@ -417,6 +417,7 @@ Before shipping a system prompt, verify:
 - [ ] Knowledge separated from behavioral instructions
 - [ ] Voice formatting rules applied (no markdown, numbers spelled out)
 - [ ] Persona anchoring: specific behavioral rules that hold under unexpected inputs
+- [ ] Hebrew: lines to the caller are in plural or have no "you" (no masculine or feminine singular, no slash forms), and there are no gender rules of your own
 
 ---
 

@@ -66,7 +66,7 @@ Content-Type: application/json
     "name": "YourCompany",
     "avatar": "https://yourcompany.com/logo.png"
   },
-  "text": "שלום יעל! הפגישה שלנו אושרה ל-15 באפריל בשעה 14:00. נשמח לראות אותך!"
+  "text": "שלום יעל! הפגישה שלנו אושרה ל-15 באפריל בשעה 14:00. נשמח לראות אתכם!"
 }
 ```
 
@@ -115,7 +115,7 @@ Send a card with an appointment confirmation button — useful for "Confirm your
         "Rows": 1,
         "ActionType": "open-url",
         "ActionBody": "https://zoom.us/j/87654321098",
-        "Text": "<font color='#FFFFFF'>הצטרף לפגישה</font>",
+        "Text": "<font color='#FFFFFF'>הצטרפו לפגישה</font>",
         "BgColor": "#7360F2"
       }
     ]
