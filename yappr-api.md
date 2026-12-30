@@ -1023,14 +1023,24 @@ means there is no number to call from, so test in the browser instead.
 It is an ordinary outbound call: billed per minute at the workspace's call price, shown in the call
 log and `GET /calls` with `source: "test"`, and checked like every outbound call (the Do-Not-Call
 list, the outbound call window, the monthly spending limit, the $1.00 credit floor, capacity). Two
-answers differ from `POST /calls` because someone is waiting: outside the call window it is
-`422 OUTSIDE_CALL_WINDOW` (never scheduled for later), and with every line busy it is
-`503 AT_CAPACITY` (never queued). A key belongs to no person, so the call window holds for every
+answers differ from `POST /calls`. Outside the call window the test returns
+`422 OUTSIDE_CALL_WINDOW`. If every line is busy when requesting a slot, the test returns
+`503 AT_CAPACITY`. If the service cannot place a direct phone test, it returns
+`503 TEST_CALL_UNAVAILABLE`. Neither refusal schedules a retry.
+A key belongs to no person, so the call window holds for every
 number; only in the dashboard can a member call the number confirmed on their own account at any
-hour. An agent that does not run a workflow answers `201` with the call (`status:
-"ringing"`, `call_id`, `from`, `caller_line`); a workflow agent answers `202` with a
-`request_id` and `call_id: null` — poll `GET /call-requests/{id}` until `call_id` is set, and send an
-`Idempotency-Key` so a retry returns the same request instead of ringing again. Other refusals:
+hour. A confirmed dial returns `201` with `status: "ringing"`, `call_id`, `from` and `caller_line`.
+
+For `202`, check `request_id` and `status` before any retry.
+
+- With a workflow `request_id`, poll `GET /call-requests/{id}` until `call_id` is set. Only workflow
+  agents support `Idempotency-Key` to replay the same request.
+- For `dispatch_unknown`, the phone may already be ringing. Poll `GET /calls/{id}` using the original
+  `call_id`. **Do not repeat the POST.**
+- An older server can return `queued` without a `request_id`. It already scheduled a retry.
+  Avoid sending another test.
+
+Other refusals include
 `400 SELF_CALL_NOT_ALLOWED` (`to` is the calling number), `402 BILLING_ERROR` /
 `SPEND_BUDGET_REACHED`, `404 AGENT_NOT_FOUND`, `409 AGENT_INACTIVE` / `WORKFLOW_UNPUBLISHED`,
 `422 NO_CALLER_NUMBER`, `DESTINATION_ON_DNC`, `DESTINATION_OUTSIDE_PHONE_SYSTEM_COUNTRY` (the calling
@@ -5833,20 +5843,20 @@ is not an at-capacity signal. The body is the acceptance acknowledgment:
 open yet, `queued` otherwise. Follow `request_id` through **Call requests** below; never
 poll `GET /calls` for a call that may not exist yet.
 
-`202` carries four different bodies in all, and none of the other three is a live call.
-Tell them apart by the fields, not by `status`:
+`202` has five possible responses. Check the fields before deciding whether to retry.
 
 | Shape | How you recognise it | What it means |
 | --- | --- | --- |
 | Workflow acceptance | `request_id` | The body above. The normal success answer on a workflow agent; an identical retry with the same key returns it again. |
+| Dial unconfirmed | `status: "dispatch_unknown"` with `id` and `call_id` | A legacy call may already be ringing. Poll `GET /calls/{id}` using the original ID. Do not send another call to the same person while the outcome is uncertain. |
 | Queued at capacity | `queue_position` | Every line was busy; it is placed when one frees up. |
 | Deferred to the calling window | `scheduled_for`, no `request_id` | Outside the workspace's outbound hours; `status` is `scheduled` and it goes out when the window opens. |
 | Returned to the queue | no `id` at all — `status`, `message` and a short `reason` only | Prepared and handed back before dialling; it is retried automatically. Never resend it yourself. |
 
-Send an `Idempotency-Key` of 1–200 visible ASCII characters (`!` through `~`; a space is
-rejected) — that charset is checked on every outbound call, whatever kind of agent it
-names. An identical retry returns the original acceptance instead of placing a second
-call; reusing the key with different details is `409 WORKFLOW_IDEMPOTENCY_CONFLICT`.
+Send an `Idempotency-Key` of 1–200 visible ASCII characters (`!` through `~`, no spaces).
+The API checks that format on every outbound call. On workflow agents, an identical
+retry returns the original acceptance. Reusing the key with different details returns
+`409 WORKFLOW_IDEMPOTENCY_CONFLICT`.
 Workflow admission rejects any property outside `agent_id`, `to`, `from`, `variables`,
 `metadata`, `workflow_revision_id` and `type` with `422 WORKFLOW_REQUEST_INVALID`; `type`
 is optional and its only accepted value is `"phone"`. `409 WORKFLOW_UNPUBLISHED` means
