@@ -7829,7 +7829,7 @@ is passed to a person.
     { "model": "gemini-live-duplex-1", "name": "Gemini Live Duplex 1", "rate_per_minute_cents": 30, "effective_from": null }
   ],
   "default_rate_per_minute_cents": 30,
-  "browser_call_rate_per_minute_cents": 10,
+  "browser_call_rate_per_minute_cents": 20,
   "after_transfer_rate_per_minute_cents": 25,
   "ai_training_multiplier": 1
 }
