@@ -249,6 +249,10 @@ Codes the sections below do not spell out. Branch on `code`; the message says wh
   is further out than scheduling allows — widen it), and `503 BILLING_UNAVAILABLE` — the
   balance could not be settled *yet* (an auto top-up or a payment still resolving); retry in
   a few seconds. It is deliberately not a `402`: never read it as "out of money".
+  `503 SERVICE_UNAVAILABLE` with `Retry-After` is a read that failed just then, not a `404`: on
+  `POST /calls` the agent or the `from` number could not be read, so nothing was dialled (a browser
+  mint answers it for the agent or the lead, and mints nothing); on `GET /calls` the `agent_id` or
+  disposition filter; on `GET /calls/{id}` the call itself. Send the same request again after those seconds.
 - **A call's execution history** (`GET /calls/{id}`, `GET /call-requests/{id}`):
   `422 EXECUTION_CURSOR_INVALID` (a cursor this read did not issue, or issued for other
   filters, or an `execution_*` value out of range — follow `execution.history.next_url`),
@@ -6063,7 +6067,9 @@ expired").
 answers `502 VOICE_CONNECTION_REFUSED` (the same offer gets the same answer; mint again), and
 when it does not answer or is busy, `503 VOICE_UNAVAILABLE` (mint again in a moment). Either
 way the token is spent and the call reads `failed` with `failure.code`
-`voice_connection_failed` / `voice_unavailable` at stage `connecting`.
+`voice_connection_failed` / `voice_unavailable` at stage `connecting`. `503
+SERVICE_UNAVAILABLE` here means the agent could not be read and no call started; the token is
+already spent, so mint a new one.
 
 **Ending an unopened session with the secret key — `POST /calls/:id/end`**
 (`calls:create`). For an `offer` session's call still at `pending_connection`: `200
@@ -6350,19 +6356,25 @@ GET responses include `agents` (full agent objects, expanded so you don't have t
 
 ### GET /do-not-call
 
-List all DNC entries (most recent first), or look up by phone with `?phone=…`.
+List DNC entries (most recent first), or look up by phone with `?phone=…`.
+
+One answer holds up to 1,000 entries (`limit`, default and maximum 1000; `offset`). To read the whole list, keep asking with `offset` raised by `limit` while `pagination.has_more` is true.
 
 ```bash
-# List
+# List (the first 1,000)
 curl -H "Authorization: Bearer $YAPPR_API_KEY" \
   "https://api.goyappr.com/do-not-call"
+
+# The next 1,000
+curl -H "Authorization: Bearer $YAPPR_API_KEY" \
+  "https://api.goyappr.com/do-not-call?limit=1000&offset=1000"
 
 # Lookup
 curl -H "Authorization: Bearer $YAPPR_API_KEY" \
   "https://api.goyappr.com/do-not-call?phone=+972501234567"
 ```
 
-Returns `{ data: [...] }` for the list path, or a single entry object for the lookup path. Lookup returns 404 when the number isn't on the list.
+Returns `{ data: [...], pagination: { total, limit, offset, has_more } }` for the list path, or a single entry object for the lookup path. Lookup returns 404 when the number isn't on the list; `phone` takes no `limit` or `offset`.
 
 **Scopes:** `do_not_call:read`
 
@@ -7042,7 +7054,7 @@ Archive. Sets `status: "archived"`, soft-deletes the row, retires every live con
 
 **Response:** `200` — `{ "id": "uuid", "status": "archived", "company_id": "uuid" }`
 
-An archived campaign leaves the default `GET /campaigns` list (it is listed with `?status=archived`) and `POST /campaigns/:id/restore` brings it back. To stop dialing while keeping the record readable, use `pause` or `stop`.
+An archived campaign leaves the default `GET /campaigns` list (it is listed with `?status=archived`) and `POST /campaigns/:id/restore` brings it back. To stop dialing while keeping the record readable, use `pause` or `stop`. A `500` saying the contacts could not be released means the campaign is archived but still holds its numbers: restore it, then archive it again.
 
 ---
 
@@ -7133,10 +7145,10 @@ otherwise it is `{ "id" }`. `to_number_e164` and the enrollment fields are there
 | `completed_success` | A stop rule fired. Terminal |
 | `completed_failed` | Terminal failure for this contact |
 | `exhausted` | `max_attempts` consumed without a stop rule firing. Terminal |
-| `excluded` | Removed by you, by `stop`, or by archive. Terminal |
+| `excluded` | Removed by you, by `stop` or by archive, or because its lead was deleted. Terminal |
 | `dnc` | On the do-not-call list. Terminal |
 
-`stop_reason` (and the attempt ledger's settle reason) is a short code; values you will see include `in_another_campaign`, `campaign_stopped`, `campaign_archived`, `disposition`, `stop_disposition`, `non_stop_disposition`, `disposition_timeout`, `no_answer`, `voicemail`, `dial_failed`, `infra_failure`, `insufficient_credit`, `queue_expired`, `never_dialed`, `dnc_blocked`, `orphan_reaped`, `cancelled`, `lead_removed`, `manual`.
+`stop_reason` (and the attempt ledger's settle reason) is a short code; values you will see include `in_another_campaign`, `campaign_stopped`, `campaign_archived`, `disposition`, `stop_disposition`, `non_stop_disposition`, `disposition_timeout`, `no_answer`, `voicemail`, `dial_failed`, `infra_failure`, `insufficient_credit`, `queue_expired`, `never_dialed`, `dnc_blocked`, `orphan_reaped`, `cancelled`, `lead_removed`, `lead_deleted` (the contact's lead was deleted before the campaign reached it), `manual`.
 
 ---
 
@@ -7188,7 +7200,7 @@ What happens to `phone_numbers`:
 ```
 
 - `already_enrolled` — re-enrolling the same contact is idempotent, not an error, so a sync script can be written naively
-- `on_do_not_call` — filtered out at enroll time and reported up front; the dispatcher re-checks at dial time regardless
+- `on_do_not_call` — numbers on the do-not-call list, or on a contact marked do-not-call, filtered out at enroll time and reported up front; the dispatcher re-checks the list at dial time regardless
 - `not_found` — ids in `lead_ids` that are not leads of this workspace
 - `invalid_phone` — rows skipped before any lead is created, each `{row, phone, reason}` (`row` from 1; `lead_id` for a `lead_ids` row, `name` when given): `reason` is `missing_phone`, `not_a_number`, `impossible_number`, `country_not_allowed` (outside Israel — campaigns call only `+972` numbers; `error` says so) or `lead_not_created`
 - `duplicates_in_request` — entries whose number an earlier entry of the same request already carried; one contact, reported in `results` as `already_enrolled`
@@ -7196,6 +7208,8 @@ What happens to `phone_numbers`:
 - `total_leads` is present whenever a number reached the enrolment step
 
 **Enrolment never refuses the batch over a contact** (an unknown field does — above). A number another live campaign is calling comes back in `in_another_campaign[]` with `campaign_id` and `campaign_name`, and in `results[]` — one entry per number that got past parsing and the do-not-call screen, in the order sent, with `result` `enrolled`, `already_enrolled` or `in_another_campaign`. Everyone else is enrolled. A draft holds no number; launching a draft retires contacts another campaign took meanwhile (`stop_reason: in_another_campaign`).
+
+**`500`** — the contacts could not be saved, or the do-not-call check failed. Nothing was enrolled and no lead was made: send the request again.
 
 ```bash
 # Existing leads
@@ -7242,10 +7256,11 @@ Four POST sub-actions, no body. All return the full campaign object (`200`).
 | `launch` | `draft`, `paused`, `paused_insufficient_credit`, `paused_budget`, `paused_infra`, `paused_config` | `running`, sets `started_at`, writes a `launched` audit event carrying `regulatory_basis` and the enrolled count |
 | `resume` | same set | `running` (identical mechanics to `launch`; use whichever reads better) |
 | `pause` | `running`, `scheduled`, any `paused_*` | `paused` — a **manual** pause, which deliberately does *not* auto-resume when the balance is topped up |
-| `stop` | any non-terminal status | `stopped` (terminal) and every `pending`/`scheduled` contact → `excluded` with `stop_hit: true`, `stop_reason: campaign_stopped`. In-flight calls finish. A half-built draft cannot be stopped (`409 CAMPAIGN_NOT_STOPPABLE`) — archive it with `DELETE` |
+| `stop` | any non-terminal status, or `stopped` with contacts still waiting | `stopped` (terminal) and every `pending`/`scheduled` contact → `excluded` with `stop_hit: true`, `stop_reason: campaign_stopped`. In-flight calls finish. A half-built draft cannot be stopped (`409 CAMPAIGN_NOT_STOPPABLE`) — archive it with `DELETE` |
 
 - Launching an already-`running` campaign is a no-op: `200` with `"message": "Already running"`.
-- Launching from a terminal status, or stopping a terminal campaign, returns `400`.
+- Launching from a terminal status, or stopping a `completed` or `archived` campaign (or a `stopped` one with no contact left waiting), returns `400`.
+- `stop` answering `500` with "its waiting contacts could not be released" means the campaign is stopped but its numbers are still held: send `stop` again.
 - `launch`/`resume` run a **preflight**; a failure is `422 CAMPAIGN_NOT_READY` with a specific, actionable message and no state change.
 - `launch` (and `resume` on a draft) can answer `409 CONFLICT` when another campaign started calling one of the draft's contacts at the same instant. Nothing changed; send it again — that contact is then skipped with `stop_reason: in_another_campaign`.
 - Contacts retired by a stop or an archive carry `stop_reason: campaign_stopped | campaign_archived`, whether the campaign was stopped in the dashboard or through the API.

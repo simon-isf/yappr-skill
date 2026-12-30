@@ -457,8 +457,10 @@ accepted first and placed afterwards. Treat that `202` as success, not as backpr
 
 Always send an `Idempotency-Key`, and keep the identical body and key across retries. A
 `503 WORKFLOW_ADMISSION_UNAVAILABLE` means no call was placed; retry the same request
-rather than composing a new one. Never fall back to a second `POST /calls` to "make
-sure" — that is how a duplicate call happens.
+rather than composing a new one. A `503 SERVICE_UNAVAILABLE` also dialled nothing (the
+agent or number could not be read just then): wait `Retry-After` seconds and send it again.
+Never fall back to a second `POST /calls` to "make sure" — that is how a duplicate call
+happens.
 
 Follow the returned `request_id` with `GET /call-requests/{id}`, not by listing calls: a
 call record does not exist until `call_id` appears on the request. Poll with bounded
@@ -2779,7 +2781,7 @@ Each item is `{phone, name?, email?, notes?}` or a bare string. Numbers are cano
   "not_found": [], "total_leads": 1042 }
 ```
 
-- `on_do_not_call` — excluded at enroll time. Say so explicitly: these people will not be called, and that is correct.
+- `on_do_not_call` — on the do-not-call list, or a contact marked do-not-call; excluded at enroll time. Say so explicitly: these people will not be called, and that is correct.
 - `invalid_phone` — unparseable numbers. Show the samples so the user can fix their list.
 - `already_enrolled` — re-enrolling is idempotent, so a sync script can be naive.
 - `in_another_campaign` / `results[]` — enrolment never refuses the batch. A number another live campaign is calling comes back in `in_another_campaign[]` with `campaign_id` and `campaign_name`, and in `results[]` (one entry per number: `enrolled`, `already_enrolled`, `in_another_campaign`). Tell the user which campaign holds each one. A draft holds no number; launching a draft retires contacts another campaign took meanwhile (`stop_reason: in_another_campaign`).
@@ -2959,6 +2961,8 @@ curl -s -X DELETE "https://api.goyappr.com/campaigns/CAMPAIGN_ID/leads/LEAD_ID" 
 | Enroll at least one contact before launching | `POST /campaigns/:id/leads` — and check the enroll report: everything may have been filtered as DNC or invalid |
 
 **`in_another_campaign` on enroll.** A number can only be dialed by one campaign at a time, workspace-wide — the guard that stops the same person being called twice as fast. Enrolment never refuses the batch for it: each such number is reported in `in_another_campaign[]` with the `campaign_id` and `campaign_name` that holds it, and everyone else is enrolled. To move those contacts here, finish or stop the other campaign, or exclude them there, then enroll again. `409 CONFLICT` on launch means another campaign took one of the draft's contacts at the same instant — nothing changed; launch again and that contact is skipped.
+
+**`500` on enroll, stop or archive.** A failed enroll saved nothing: send it again. A `stop` or archive message saying the contacts could not be released means the campaign did stop but still holds its numbers: send `stop` again, or restore the archived campaign and archive it again.
 
 **`paused_insufficient_credit` auto-resumes; `paused` does not.** When the balance falls under the floor the campaign parks itself as `paused_insufficient_credit` and the tick re-checks every minute — after a top-up (checkout, auto-topup, or credit added by an admin) it returns to `running` on its own, with `last_tick_result: "resumed_credit_ok"`. Do not call `launch` in a loop, and do not tell the user to relaunch. Every **other** paused state (`paused`, `paused_budget`, `paused_infra`, `paused_config`) needs an explicit `resume` after the cause is fixed — deliberately, so a human pause is never undone by a payment. Read `pause_reason` (on the campaign and `/stats`) to know where the fix is: `campaign_budget` → raise `budget_cents`; `workspace_spend_limit` → raise the monthly limit (`PATCH /billing`); `call_placement_failures` (`paused_infra`) → one contact's call failed to go out more than `max_infra_retries` times, nobody lost their place, resume once calls go out; `configuration` (`paused_config`) → fix the setting `last_tick_result` names.
 
