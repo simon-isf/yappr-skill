@@ -143,6 +143,7 @@ apart under `retired` (`status` 410, `code` `ENDPOINT_RETIRED`, `endpoints`).
 | 404 | `AGENT_NOT_FOUND` — the agent in the path, or the `agent_id` a request names, is not in this workspace | The public API answers a missing agent this way, filters included: `agent_id` on `GET /calls`, `GET /calls/export` and `GET /shared-links` (an archived agent still filters). Another `404` code under `/agents/{id}` means the agent is there and something else is missing. Phone-number and carrier-number bodies answer it too, naming the field (`inbound_agent_id`, `outbound_agent_id`, `inbound_split.agent_id` or `outbound_split.agent_id`); a campaign body answers `400 CAMPAIGN_REQUEST_INVALID` with `agent_not_found` in `issues[]` instead; call requests keep `404 WORKFLOW_AGENT_UNAVAILABLE` for an agent that is archived or switched off (below). |
 | 429 | Rate limit or concurrent call limit | Wait and retry |
 | 500 | Server error | Retry once; if persistent, report |
+| 503 | `SERVICE_UNAVAILABLE` — temporary. On any route it also means the API key could not be checked just now: the key was not refused | Wait `Retry-After` seconds and send the same request again. Never rotate the key on it. |
 
 ### Errors
 
