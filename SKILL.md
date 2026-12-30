@@ -2664,7 +2664,11 @@ curl -s -X POST "https://api.goyappr.com/agents/AGENT_ID/test-call" \
   }'
 ```
 
-There is no `from`: Yappr calls from one of the workspace's numbers, or from a Yappr test line when it has none (`GET /agents/AGENT_ID/test-call` says which). It needs `calls:create`, is billed as an ordinary outbound call (`source: "test"`), and answers `202` with a `request_id`: poll `GET /call-requests/{id}` until `call_id` is set, then read `GET /calls/{id}`. `409 WORKFLOW_UNPUBLISHED` means publish first.
+Yappr chooses the calling number, so omit `from`. `GET /agents/AGENT_ID/test-call` tells you whether a workspace number or a Yappr test line will call. The test needs `calls:create` and is billed as an ordinary outbound call (`source: "test"`).
+
+A workflow test returns `202` with a `request_id`. Poll `GET /call-requests/{id}` until `call_id` is set, then read `GET /calls/{id}`. `409 WORKFLOW_UNPUBLISHED` means publish first.
+
+For a test without a workflow, `201` confirms the dial. A refusal before dialing leaves no automatic retry. If you receive `202 dispatch_unknown`, the phone may already be ringing. **Do not repeat the POST.** Poll `GET /calls/{id}` with the original `call_id`. If an older server returns `202 queued`, a retry is already scheduled.
 
 ### Step 5.4 — Monitoring
 
