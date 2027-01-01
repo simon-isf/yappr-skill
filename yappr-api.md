@@ -3090,8 +3090,8 @@ agents is `403 API_KEY_AGENT_SCOPED`: numbers belong to the whole workspace.
 }
 ```
 
-`scheduled_release_at` is set on a number that was released and is kept until the end of the
-period already paid for (see `POST /phone-numbers/{id}/release`); `null` otherwise. Such a number
+`scheduled_release_at` is set only on a number whose release was scheduled before releases
+became immediate (see `POST /phone-numbers/{id}/release`); `null` otherwise. Such a number
 keeps working until that moment, and its rent does not renew (`next_renewal_at: null`).
 
 `provider` is `telnyx` for a number bought from Yappr, `external` for a number in the
@@ -3384,27 +3384,26 @@ SIP endpoints carry no split at all.
 
 ### POST /phone-numbers/{id}/release
 
-Stop paying for a number bought from Yappr. Takes no body and no query parameters (anything
-sent: `400 PHONE_NUMBER_REQUEST_INVALID`).
+Release a number bought from Yappr, at once and for good. Takes no body and no query parameters
+(anything sent: `400 PHONE_NUMBER_REQUEST_INVALID`).
 
 **Scopes:** `phone_numbers:purchase`
 
-- **Paid up:** kept until the end of the period already paid for, then released. It keeps
-  answering and placing calls until then, and its rent does not renew. `GET /phone-numbers`
-  shows the date as `scheduled_release_at`.
-- **Payment overdue, or no subscription:** released now, and no longer listed.
-- **A payment that keeps failing** needs no call: the workspace is emailed, the payment is retried
-  automatically for about three weeks while the number keeps working, and if no retry goes through
-  the subscription ends and the number is released the same way. A payment that recovers keeps it.
-- Releasing a number that is already scheduled answers the same date and changes nothing.
-- A released number is gone for good after `release_at`: it cannot be kept, and buying it again
-  is a new purchase. Confirm with the user before releasing.
+- **It goes at once:** the subscription is cancelled, the number stops working and is no longer
+  listed. It cannot be undone, and the rest of the month already paid for is not refunded.
+  Confirm with the user before releasing, and say both.
+- **Scheduled earlier:** a number whose release was scheduled before releases became immediate
+  keeps its date (`scheduled_release_at`). Releasing it again answers that date and changes
+  nothing; `keep` undoes it until then.
+- **A payment that keeps failing** needs no call: the workspace is emailed, the payment is tried
+  again while the number keeps working, and when the last try fails the subscription ends and
+  the number is released. A payment that recovers keeps it.
 
 **Response:**
 ```json
-{ "phone_number_id": "uuid", "released": false, "release_at": "ISO8601" }
+{ "phone_number_id": "uuid", "released": true, "release_at": null }
 ```
-`released: true` and `release_at: null` when it was released now.
+`released: false` with a `release_at` only for a release scheduled earlier.
 
 **Refusals** (nothing is changed):
 
@@ -3416,15 +3415,16 @@ sent: `400 PHONE_NUMBER_REQUEST_INVALID`).
 | 409 | `NUMBER_FROM_OWN_CARRIER` | An `external` number (the customer's own Telnyx): remove it with `DELETE /carrier-accounts/{id}/numbers/{phone_number_id}` |
 | 404 | `NOT_FOUND` | No such number in this workspace (or already released) |
 | 503 | `BILLING_UNAVAILABLE` | Billing or the checks could not be reached: retry in a minute |
-| 500 | `PHONE_RELEASE_FAILED` | A release that runs now could not run: retry in a minute |
-| 500 | `PHONE_RELEASE_INCOMPLETE` | A release that runs now did not finish at the carrier: Yappr is notified; contact support if the number stays listed |
+| 500 | `PHONE_RELEASE_FAILED` | The release could not be finished; the subscription may already be cancelled: retry in a minute |
+| 500 | `PHONE_RELEASE_INCOMPLETE` | The release did not finish at the carrier: Yappr is notified; contact support if the number stays listed |
 
 ---
 
 ### POST /phone-numbers/{id}/keep
 
 Undo a scheduled release: the number stays and renews as before (`scheduled_release_at` is
-`null` again). Works until `release_at`. Takes no body and no query parameters.
+`null` again). Releases are now immediate, so this applies only to one scheduled before that,
+until its `release_at`. Takes no body and no query parameters.
 
 **Scopes:** `phone_numbers:purchase`
 
@@ -7784,9 +7784,29 @@ Get billing status and balance.
   "upcoming_charges": [
     { "type": "phone_number_rent", "phone_number_id": "uuid", "phone_number": "+972XXXXXXXXX", "amount_cents": 1000, "due_at": "ISO8601" },
     { "type": "auto_top_up", "amount_cents": 2000, "due_at": null, "when_balance_below_cents": 500 }
+  ] | null,
+  "payment_problems": [
+    { "type": "number_rent", "state": "retrying", "since": "ISO8601", "next_attempt_at": "ISO8601" | null, "release_by": "ISO8601", "phone_number_id": "uuid", "phone_number": "+972XXXXXXXXX", "amount_cents": 1000, "agents_stopped": false, "stops_below_cents": null, "action": "pay_invoice", "dashboard_url": "https://app.goyappr.com/settings/billing" }
   ] | null
 }
 ```
+
+`payment_problems` is every failed payment that is still open, stopped agents first: `[]`
+when nothing has failed, `null` when it could not be read (treat as unknown, not as fine).
+**Check it before telling a user their account is healthy**, and say what it means:
+
+- `type: "number_rent"`: a number's monthly rent failed. Unless it is paid, the number is
+  released by `release_by` (already past: at any moment), and a released number cannot be got back. The unpaid invoice's
+  `view_url` is on `GET /billing/invoices`.
+- `type: "auto_top_up"`: an automatic top-up failed. `agents_stopped: true`: the balance is
+  under `stops_below_cents` (100) and agents are not answering or placing calls. `false`:
+  they still are, until it drops under that.
+- `type: "balance_collection"`: auto top-up is off and the card could not be charged for
+  credits already used (`amount_cents` is that debt before VAT, not the amount of one charge).
+- `state`: `retrying` (tried again at `next_attempt_at`), `stopped` (no more tries),
+  `unconfirmed` (a charge's outcome is unknown, automatic charges are paused) or `no_card`.
+- `action`: `pay_invoice`, `update_card` or `top_up`. A key cannot pay: send an owner or
+  admin to `dashboard_url`.
 
 `upcoming_charges` is what the card is due to be charged, soonest first: one
 `phone_number_rent` per rented number (due on its `next_renewal_at`), then `auto_top_up`
