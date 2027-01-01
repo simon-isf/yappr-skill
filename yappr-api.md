@@ -3398,6 +3398,12 @@ Release a number bought from Yappr, at once and for good. Takes no body and no q
 - **A payment that keeps failing** needs no call: the workspace is emailed, the payment is tried
   again while the number keeps working, and when the last try fails the subscription ends and
   the number is released. A payment that recovers keeps it.
+- **A campaign does not keep an ended number:** once the subscription ends (cancelled in the
+  billing portal, or unpaid) only a call in progress delays the release. The number is then
+  released at a later automatic retry, not the moment the call ends; that can take up to about
+  two days. A campaign that named the number calls from its agent's own number from then on; if
+  the agent has none, a running campaign pauses (`paused_config`) and a draft or paused one
+  cannot be started.
 
 **Response:**
 ```json
